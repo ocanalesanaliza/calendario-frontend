@@ -1,5 +1,4 @@
 import { apiRequest } from '../../../services/apiClient'
-import { getAccessToken } from '../../../services/tokenStorage'
 
 function _parsearError(detail) {
   if (!detail) return 'Error desconocido'
@@ -15,8 +14,6 @@ function _parsearError(detail) {
   return String(detail)
 }
 
-const BASE_URL = import.meta.env.VITE_API_URL
-
 export async function generarReporteJson(body) {
   const res = await apiRequest('/api/reportes/rendimiento/generar/', {
     method: 'POST',
@@ -28,13 +25,8 @@ export async function generarReporteJson(body) {
 }
 
 export async function generarReportePdf(body) {
-  const access = getAccessToken()
-  const res = await fetch(`${BASE_URL}/api/reportes/rendimiento/generar/`, {
+  const res = await apiRequest('/api/reportes/rendimiento/generar/', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(access ? { Authorization: `Bearer ${access}` } : {}),
-    },
     body: JSON.stringify({ ...body, formato: 'pdf' }),
   })
   if (!res.ok) {
