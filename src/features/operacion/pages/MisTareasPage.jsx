@@ -88,6 +88,13 @@ function isValidCalendarDate(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
 }
 
+function flattenErrorDetail(value) {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) return value.map(flattenErrorDetail).filter(Boolean).join(' ')
+  if (value && typeof value === 'object') return Object.values(value).map(flattenErrorDetail).filter(Boolean).join(' ')
+  return ''
+}
+
 function formatSpanishDate(value) {
   if (!isValidCalendarDate(value)) return value || 'Fecha no disponible'
   return new Intl.DateTimeFormat('es-HN', { dateStyle: 'full' }).format(new Date(`${value}T12:00:00`))
@@ -106,6 +113,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
   const [seleccionadas, setSeleccionadas] = useState([])
   const [registrandoLote, setRegistrandoLote] = useState(false)
   const [loteError, setLoteError] = useState('')
+  const [batchOutcome, setBatchOutcome] = useState(null)
   const [depositTask, setDepositTask] = useState(null)
   const [overdueDeposit, setOverdueDeposit] = useState(null)
   const [overdueObligations, setOverdueObligations] = useState([])
@@ -416,6 +424,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
     }
     setRegistrandoLote(true)
     setLoteError('')
+    setBatchOutcome(null)
     let accessRevoked = false
     try {
       const res = await registrarTareasLote({
@@ -427,8 +436,13 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
         const nombrePorId = new Map(
           tareas.map((t) => [t.tarea?.id_tarea, t.tarea?.nombre || `Tarea #${t.id_sucursal_tarea}`])
         )
-        const nombres = res.errores.map((e) => nombrePorId.get(e.id_tarea) || `Tarea ${e.id_tarea}`)
-        setLoteError(`No se pudieron registrar: ${nombres.join(', ')}`)
+        setBatchOutcome({
+          registeredCount: Array.isArray(res.registros) ? res.registros.length : 0,
+          failures: res.errores.map((error) => ({
+            taskName: nombrePorId.get(error.id_tarea) || `Tarea ${error.id_tarea}`,
+            reason: flattenErrorDetail(error.detail),
+          })),
+        })
       }
     } catch (err) {
       if (isCurrentAction()) {
@@ -808,6 +822,18 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
             </>
           )}
         </div>
+      )}
+
+      {batchOutcome && (
+        <section className="tuvet-aviso" role="status" aria-live="polite" aria-labelledby="batch-outcome-title">
+          <h2 id="batch-outcome-title">Resultado del registro por lote</h2>
+          <p>{batchOutcome.registeredCount} tarea{batchOutcome.registeredCount === 1 ? '' : 's'} registrada{batchOutcome.registeredCount === 1 ? '' : 's'} y {batchOutcome.failures.length} tarea{batchOutcome.failures.length === 1 ? '' : 's'} no registrada{batchOutcome.failures.length === 1 ? '' : 's'}.</p>
+          <ul>
+            {batchOutcome.failures.map(({ taskName, reason }, index) => (
+              <li key={`${taskName}-${index}`}><strong>{taskName}:</strong>{reason ? ` ${reason}` : ''}</li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <EstadoCarga loading={loading} empty={!loading && tareasFiltradas.length === 0} emptyText="Sin tareas para esta jornada.">

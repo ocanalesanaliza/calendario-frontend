@@ -1044,4 +1044,75 @@ describe('MisTareasPage deposit demonstrations', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(screen.queryByText('Prior-session task')).not.toBeInTheDocument()
   })
+
+  describe('partial batch outcomes', () => {
+    const batchTasks = {
+      ...taskResponse,
+      resumen: { ...taskResponse.resumen, total: 2, disponibles: 2, manana: { total: 2 } },
+      results: [
+        { ...taskResponse.results[0], tarea: { id_tarea: 18, nombre: 'Apertura' } },
+        { ...taskResponse.results[0], id_sucursal_tarea: 45, tarea: { id_tarea: 19, nombre: 'Cierre' } },
+      ],
+    }
+
+    async function submitSelectedBatch() {
+      fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar Apertura' }))
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar Cierre' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Registrar 2 tareas' }))
+    }
+
+    it('shows an accessible partial outcome after selection clears and tasks reloads', async () => {
+      getMisTareas.mockResolvedValue(batchTasks)
+      registrarTareasLote.mockResolvedValue({
+        detail: 'Registro parcial',
+        registros: [{ id_registro_tarea: 91 }],
+        errores: [{ id_tarea: 19, detail: { registro: ['La tarea ya fue registrada.'] } }],
+      })
+
+      render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+      await submitSelectedBatch()
+
+      const outcome = await screen.findByRole('status')
+      expect(outcome).toHaveAttribute('aria-live', 'polite')
+      expect(within(outcome).getByRole('heading', { name: 'Resultado del registro por lote' })).toBeInTheDocument()
+      expect(outcome).toHaveTextContent('1 tarea registrada y 1 tarea no registrada.')
+      expect(within(outcome).getByRole('list')).toHaveTextContent('Cierre')
+      expect(within(outcome).getByRole('list')).toHaveTextContent('La tarea ya fue registrada.')
+      expect(screen.queryByRole('button', { name: 'Registrar 2 tareas' })).not.toBeInTheDocument()
+      await waitFor(() => expect(getMisTareas).toHaveBeenCalledTimes(2))
+      expect(screen.getByRole('status')).toHaveTextContent('Cierre')
+    })
+
+    it('clears the prior partial outcome when a new batch begins', async () => {
+      getMisTareas.mockResolvedValue(batchTasks)
+      registrarTareasLote
+        .mockResolvedValueOnce({ registros: [{ id_registro_tarea: 91 }], errores: [{ id_tarea: 19, detail: 'Duplicada.' }] })
+        .mockResolvedValueOnce({ registros: [{ id_registro_tarea: 92 }, { id_registro_tarea: 93 }], errores: [] })
+
+      render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+      await submitSelectedBatch()
+      expect(await screen.findByRole('status')).toHaveTextContent('Duplicada.')
+
+      await submitSelectedBatch()
+      await waitFor(() => expect(registrarTareasLote).toHaveBeenCalledTimes(2))
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+
+    it('does not create a partial outcome for total success or the existing 400 failure path', async () => {
+      getMisTareas.mockResolvedValue(batchTasks)
+      registrarTareasLote.mockResolvedValueOnce({ registros: [{ id_registro_tarea: 91 }, { id_registro_tarea: 92 }], errores: [] })
+
+      const firstView = render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+      await submitSelectedBatch()
+      await waitFor(() => expect(registrarTareasLote).toHaveBeenCalledTimes(1))
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+      firstView.unmount()
+
+      registrarTareasLote.mockRejectedValueOnce(Object.assign(new Error('No se pudo registrar el lote.'), { status: 400 }))
+      render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+      await submitSelectedBatch()
+      await waitFor(() => expect(registrarTareasLote).toHaveBeenCalledTimes(2))
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
+  })
 })
