@@ -49,15 +49,49 @@ describe('MisTareasPage deposit demonstrations', () => {
     openOverdueDepositReport.mockResolvedValue({ report: { id: 'opaque-overdue-report', state: 'draft', optimistic_version: 1, closures: [{ id: 'closure-1', closure_date: '2026-09-04', sales_captured: true }], receipts: [], readiness: { ready_to_submit: true, blockers: [] } }, access: { can_read_draft: false, can_prepare_draft: true, can_submit: true, submission_mode: 'late_gs' } })
 
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' }))
+    const overdueToggle = await screen.findByRole('button', { name: 'Ver detalle' })
+    expect(screen.queryByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' })).not.toBeInTheDocument()
+    fireEvent.click(overdueToggle)
+    fireEvent.click(screen.getByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' }))
 
     await waitFor(() => expect(openOverdueDepositReport).toHaveBeenCalledWith('opaque-overdue-obligation'))
     expect(screen.getByRole('heading', { name: 'Depósitos vencidos' })).toBeInTheDocument()
-    expect(screen.getByText('Obligación: regularizar el depósito pendiente.')).toBeInTheDocument()
+    expect(screen.queryByText('Obligación: regularizar el depósito pendiente.')).not.toBeInTheDocument()
     expect(openDepositReport).not.toHaveBeenCalled()
     expect(await screen.findByRole('dialog', { name: 'Registrar depósito vencido' })).toBeInTheDocument()
     expect(screen.getByText('No tienes permiso para preparar este reporte vencido.')).toBeInTheDocument()
     expect(screen.queryByLabelText('Motivo de envío sustituto')).not.toBeInTheDocument()
+  })
+
+  it('keeps the V1 overdue deposit detail collapsed until it is expanded', async () => {
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false }] }] })
+
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+
+    const toggle = await screen.findByRole('button', { name: 'Ver detalle' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' })).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' })).toBeInTheDocument()
+  })
+
+  it('keeps the V2 overdue deposit detail collapsed until it is expanded', async () => {
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false }] }] })
+
+    render(<MemoryRouter><MisTareasV2Page /></MemoryRouter>)
+
+    const toggle = await screen.findByRole('button', { name: 'Ver detalle' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Obligación: regularizar el depósito pendiente.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' })).not.toBeInTheDocument()
+
+    fireEvent.click(toggle)
+
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' })).toBeInTheDocument()
   })
 
   it('submits a late GS regularization without a substitute reason', async () => {
@@ -66,11 +100,13 @@ describe('MisTareasPage deposit demonstrations', () => {
     submitDepositReport.mockResolvedValue({ report: { id: 'opaque-overdue-report', state: 'submitted' } })
 
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalle' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Revisar y enviar reporte' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Enviar reporte completo' }))
 
     await waitFor(() => expect(submitDepositReport).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(getDepositCompliance).toHaveBeenCalledTimes(2))
     expect(submitDepositReport.mock.calls[0][1]).not.toHaveProperty('substitute_reason')
   })
 
@@ -88,7 +124,8 @@ describe('MisTareasPage deposit demonstrations', () => {
     openOverdueDepositReport.mockRejectedValueOnce(new Error('No fue posible preparar el reporte vencido.')).mockResolvedValueOnce({ report: { id: 'opaque-overdue-report', state: 'draft', optimistic_version: 1, closures: [], receipts: [] }, access: { can_read_draft: true, can_prepare_draft: true, can_submit: true, submission_mode: 'late_gs' } })
 
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalle' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('No fue posible preparar el reporte vencido.')
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
@@ -161,6 +198,7 @@ describe('MisTareasPage deposit demonstrations', () => {
 
     const task = await screen.findByText('Inventario de sucursal')
     expect(screen.queryByRole('checkbox', { name: /Seleccionar Inventario de sucursal/i })).not.toBeInTheDocument()
+    expect(task.closest('.tarea-card')).toHaveClass('tarea-card--direct-action')
     fireEvent.click(task)
 
     expect(await screen.findByText('Flujo de inventario')).toBeInTheDocument()
@@ -205,11 +243,11 @@ describe('MisTareasPage deposit demonstrations', () => {
     expect(registrarTareasLote).not.toHaveBeenCalled()
   })
 
-  it('renders the compact task overview with an explicit active jornada', async () => {
+  it('renders the compact task overview with the active jornada in the tabs', async () => {
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
 
     expect(await screen.findByText('Disponibles')).toBeInTheDocument()
-    expect(screen.getByText('Jornada de mañana')).toBeInTheDocument()
+    expect(screen.queryByText('Jornada de mañana')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Fecha')).toHaveValue('2026-09-05')
     expect(screen.getByRole('button', { name: 'Mañana1 tareas en la mañana' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Tarde0 tareas en la tarde' })).toHaveAttribute('aria-pressed', 'false')
@@ -235,7 +273,7 @@ describe('MisTareasPage deposit demonstrations', () => {
     expect(title).toHaveClass('tarea-card-title')
     expect(screen.getByText('Cerrada')).toBeInTheDocument()
     expect(screen.queryByText('Registro vencido')).not.toBeInTheDocument()
-    expect(screen.getByText('Jornada cerrada')).toBeInTheDocument()
+    expect(screen.queryByText('Jornada cerrada')).not.toBeInTheDocument()
   })
 
   it('renders the authorized V1 route with the switcher', async () => {
@@ -503,7 +541,7 @@ describe('MisTareasPage deposit demonstrations', () => {
     expect(within(v2Card).getByText(longTaskName)).toHaveClass('tarea-card-nombre--clamped')
     expect(within(v2Card).getByText(longTaskName)).toHaveAttribute('title', longTaskName)
     expect(v2Card.querySelector('.tarea-card-metadata .tarea-card-hora')).toHaveTextContent('09:00 - 18:00')
-    expect(v2Card.querySelector('.tarea-card-metadata .badge')).toHaveTextContent('Disponible')
+    expect(v2Card.querySelector('.tarea-card-metadata .badge')).not.toBeInTheDocument()
 
     unmount()
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
@@ -511,7 +549,9 @@ describe('MisTareasPage deposit demonstrations', () => {
     const originalCard = (await screen.findByRole('checkbox', { name: new RegExp(`Seleccionar ${longTaskName}`) })).closest('.tarea-card')
     expect(originalCard).not.toHaveClass('tarea-card--scanable')
     expect(originalCard.querySelector('.tarea-card-metadata')).not.toBeInTheDocument()
-    expect(within(originalCard).getByText(longTaskName)).not.toHaveAttribute('title')
+    expect(originalCard.querySelector('.tarea-card-meta')).toBeInTheDocument()
+    expect(within(originalCard).getByText(longTaskName)).toHaveAttribute('title', longTaskName)
+    expect(within(originalCard).queryByText('Disponible', { selector: '.badge' })).not.toBeInTheDocument()
   })
 
   it('prioritizes available urgent and expired tasks without adding urgency to registered V2 tasks', async () => {

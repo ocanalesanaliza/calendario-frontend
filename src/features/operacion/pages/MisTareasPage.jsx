@@ -117,6 +117,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
   const [depositTask, setDepositTask] = useState(null)
   const [overdueDeposit, setOverdueDeposit] = useState(null)
   const [overdueObligations, setOverdueObligations] = useState([])
+  const [overdueOpen, setOverdueOpen] = useState(false)
   const [overdueDepositError, setOverdueDepositError] = useState(null)
   const [openingOverdueObligationId, setOpeningOverdueObligationId] = useState(null)
   const [revisionGuardiaTask, setRevisionGuardiaTask] = useState(null)
@@ -509,8 +510,9 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
       <Card key={t.id_sucursal_tarea} className={['tarea-card',
               `estado-${t.estado_ui}`,
               isSelectable && 'tarea-card--selectable',
-              isSelected && 'tarea-card--selected',
-              selectionUxVariant && isSelectable && 'tarea-card--selection-emphasis',
+               isSelected && 'tarea-card--selected',
+               isDirectOpenTask && 'tarea-card--direct-action',
+               selectionUxVariant && isSelectable && 'tarea-card--selection-emphasis',
               selectionUxVariant && isSelected && 'tarea-card--selection-confirmed',
               scanabilityVariant && 'tarea-card--scanable',
               priorityVariant && priorityClass && `tarea-card--priority-${priorityClass}`,
@@ -565,7 +567,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
               <p className="tarea-card-nombre tarea-card-title tarea-card-nombre--clamped" title={taskName}>{taskName}</p>
               <div className="tarea-card-metadata">
                 <p className="tarea-card-hora">{taskSchedule}</p>
-                {statusBadge}
+                {t.estado_ui !== 'disponible' && statusBadge}
                 {priority === 'expired' && <span className="tarea-priority tarea-priority--expired" role="status">Registro vencido</span>}
                 {priority?.type === 'urgent' && <span className="tarea-priority tarea-priority--urgent" role="status">Quedan {priority.minutesRemaining} min</span>}
               </div>
@@ -591,10 +593,12 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
               />
             )}
             <div className="tarea-card-info">
-              <p className="tarea-card-nombre">{taskName}</p>
-              <p className="tarea-card-hora">{taskSchedule}</p>
+              <p className="tarea-card-nombre" title={taskName}>{taskName}</p>
+              <div className="tarea-card-meta">
+                <p className="tarea-card-hora">{taskSchedule}</p>
+                {t.estado_ui !== 'disponible' && statusBadge}
+              </div>
             </div>
-            {statusBadge}
           </div>
         )}
 
@@ -604,7 +608,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
           </span>
         )}
 
-        {t.motivo_no_disponible && t.estado_ui !== 'registrada' && t.estado_ui !== 'programada' ? (
+        {t.motivo_no_disponible && t.estado_ui !== 'registrada' && t.estado_ui !== 'programada' && t.estado_ui !== 'cerrada' ? (
           <p className="motivo-label">{t.motivo_no_disponible.replace(/_/g, ' ')}</p>
         ) : null}
       </Card>
@@ -613,7 +617,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
 
   return (
     <div className={`tema-analiza tuvet-page ${className}${selectionUxVariant && seleccionadas.length > 0 ? ' mis-tareas-page--selection-active' : ''}`}>
-      <PageHeader title="Mis tareas" description={data?.meta ? <>{formatSpanishDate(data.meta.fecha_consultada)} · {data.meta.hora_servidor} · <span className="jornada-context">Jornada de {data.meta.jornada_servidor === 'tarde' ? 'tarde' : 'mañana'}</span></> : 'Organizá y registrá las tareas de tu jornada.'}>
+      <PageHeader title="Mis tareas" description={data?.meta ? <>{formatSpanishDate(data.meta.fecha_consultada)} · {data.meta.hora_servidor}</> : 'Organizá y registrá las tareas de tu jornada.'}>
         <label className="fecha-control">
           <span>Fecha</span>
           <input
@@ -640,16 +644,15 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
           <StatCard
             label="Disponibles"
             value={resumen.disponibles}
-            color="green"
             emphasis
             interactive={availableFilterVariant}
             active={availableFilterActive}
             onClick={handleAvailableFilterClick}
           />
-          <StatCard label="Registradas" value={resumen.registradas} color="blue" />
-          <StatCard label="Cerradas"    value={resumen.cerradas}    color="red" />
+          <StatCard label="Registradas" value={resumen.registradas} />
+          <StatCard label="Cerradas"    value={resumen.cerradas} />
           {resumen.bloqueadas > 0 && (
-            <StatCard label="Bloqueadas" value={resumen.bloqueadas} color="gray" />
+            <StatCard label="Bloqueadas" value={resumen.bloqueadas} />
           )}
         </div>
       )}
@@ -702,8 +705,23 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
         <section className="overdue-deposit-obligations" aria-labelledby="overdue-deposit-title">
           <div>
             <h2 id="overdue-deposit-title">Depósitos vencidos</h2>
-            <p><Icono nombre="alerta" className="overdue-deposit-icon" /> Regulariza los depósitos vencidos que siguen bajo tu responsabilidad.</p>
-            <strong>Obligación: regularizar el depósito pendiente.</strong>
+            <div className="overdue-deposit-summary">
+              <p>
+                <Icono nombre="alerta" className="overdue-deposit-icon" />
+                {overdueObligations.length === 1
+                  ? '1 depósito vencido pendiente de regularizar.'
+                  : `${overdueObligations.length} depósitos vencidos pendientes de regularizar.`}
+              </p>
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                aria-expanded={overdueOpen}
+                aria-controls="overdue-deposit-list"
+                onClick={() => setOverdueOpen((open) => !open)}
+              >
+                {overdueOpen ? 'Ocultar detalle' : 'Ver detalle'}
+              </button>
+            </div>
             {overdueDepositError && <p className="reg-error" role="alert">
               {overdueDepositError.message}{' '}
               <button type="button" className="btn-secondary-sm" onClick={() => openOverdueRegularization(overdueDepositError.item)}>
@@ -711,14 +729,16 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
               </button>
             </p>}
           </div>
-          <div className="overdue-deposit-obligation-list">
-            {overdueObligations.map((item) => <article className="overdue-deposit-obligation" key={item.obligationId}>
-              <p>Depósito vencido de <strong>{item.branchName}</strong>{item.executionDate ? <> · {formatSpanishDate(item.executionDate)}</> : null}</p>
-              <button type="button" className="btn-mistareas-aceptar" disabled={openingOverdueObligationId === item.obligationId} onClick={() => openOverdueRegularization(item)} aria-label={`Regularizar depósito vencido de ${item.branchName}`}>
-                {openingOverdueObligationId === item.obligationId ? 'Preparando reporte...' : 'Regularizar depósito'}
-              </button>
-            </article>)}
-          </div>
+          {overdueOpen && (
+            <div id="overdue-deposit-list" className="overdue-deposit-obligation-list">
+              {overdueObligations.map((item) => <article className="overdue-deposit-obligation" key={item.obligationId}>
+                <p>Depósito vencido de <strong>{item.branchName}</strong>{item.executionDate ? <> · {formatSpanishDate(item.executionDate)}</> : null}</p>
+                <button type="button" className="btn-mistareas-aceptar" disabled={openingOverdueObligationId === item.obligationId} onClick={() => openOverdueRegularization(item)} aria-label={`Regularizar depósito vencido de ${item.branchName}`}>
+                  {openingOverdueObligationId === item.obligationId ? 'Preparando reporte...' : 'Regularizar'}
+                </button>
+              </article>)}
+            </div>
+          )}
         </section>
       )}
 
@@ -859,7 +879,13 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
       )}
       </EstadoCarga>
       {depositTask && <DepositDemoModal tarea={depositTask} fecha={data?.meta?.fecha_consultada} sucursal={perfil?.sucursal?.nombre || 'Sucursal asignada'} onClose={() => setDepositTask(null)} />}
-      {overdueDeposit && <DepositDemoModal tarea={{ tarea: { nombre: `Depósito vencido de ${overdueDeposit.branchName}` } }} fecha={data?.meta?.fecha_consultada} overdue={{ obligationId: overdueDeposit.obligationId, report: overdueDeposit.report, access: overdueDeposit.access }} onClose={() => setOverdueDeposit(null)} />}
+       {overdueDeposit && <DepositDemoModal tarea={{ tarea: { nombre: `Depósito vencido de ${overdueDeposit.branchName}` } }} fecha={data?.meta?.fecha_consultada} overdue={{ obligationId: overdueDeposit.obligationId, report: overdueDeposit.report, access: overdueDeposit.access }} onClose={() => setOverdueDeposit(null)} onSubmitted={() => {
+         void getDepositCompliance().then((response) => setOverdueObligations((response?.branches ?? []).flatMap((branch) =>
+           (branch.obligations ?? []).filter((obligation) => obligation.is_submitted !== true).map((obligation) => ({
+             obligationId: obligation.id, branchName: branch.name ?? 'Sucursal asignada', executionDate: obligation.execution_date ?? '',
+           })),
+         ))).catch(() => setOverdueObligations([]))
+       }} />}
       {revisionGuardiaTask && (
         <RevisionGuardiaModal
           tarea={revisionGuardiaTask}
@@ -876,8 +902,8 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
   )
 }
 
-function StatCard({ label, value, color, emphasis = false, interactive = false, active = false, onClick }) {
-  const className = ['stat-card', color && `stat-card--${color}`, emphasis && 'stat-card--emphasis', interactive && 'stat-card--interactive', active && 'stat-card--active'].filter(Boolean).join(' ')
+function StatCard({ label, value, emphasis = false, interactive = false, active = false, onClick }) {
+  const className = ['stat-card', emphasis && 'stat-card--emphasis', interactive && 'stat-card--interactive', active && 'stat-card--active'].filter(Boolean).join(' ')
   const content = <>
       <span className="stat-value">{value}</span>
       <span className="stat-label">{label}</span>

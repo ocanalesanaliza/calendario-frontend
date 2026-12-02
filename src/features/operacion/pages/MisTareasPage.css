@@ -47,3 +47,19 @@
 .registrar-panel { display: grid; gap: .5rem; }.notas-input { border: 1px solid var(--tv-border-strong); border-radius: var(--tv-radius-sm); font: inherit; min-height: var(--tv-target); padding: .5rem; }.reg-error { background: var(--tv-danger-soft); color: var(--tv-danger-text); margin: 0; padding: .5rem; }
 .campo-solicitud-info { align-items: flex-start; display: flex; gap: .5rem; }.campo-solicitud-titulo { color: var(--tv-fg); font-weight: 800; }.campo-solicitud-meta, .motivo-label { color: var(--tv-muted); font-size: .8125rem; margin-top: .25rem !important; }
 @media (max-width: 768px) { .mis-tareas-page .tuvet-page-header, .mis-tareas-jornada-row, .overdue-deposit-obligation, .campo-solicitud-card, .seleccion-bar { align-items: stretch; flex-direction: column; }.stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }.fecha-control { justify-content: space-between; }.fecha-picker { min-width: 11rem; }.jornada-tabs, .mis-tareas-view-switcher { width: 100%; }.jornada-tab, .mis-tareas-view-switcher a { flex: 1; }.btn-mistareas-aceptar, .btn-rechazar, .btn-primary-sm, .btn-secondary-sm { min-height: 44px; }.tareas-cards { grid-template-columns: 1fr; } }
+
+/* Density refinements shared by V1 and V2. */
+.mis-tareas-page { margin-inline: auto; max-width: 1560px; width: 100%; }
+.mis-tareas-page .stats-row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.mis-tareas-page .stat-card { align-items: baseline; border-radius: 99px; flex-direction: row; gap: .4rem; justify-content: flex-start; min-height: 0; padding: .375rem .75rem; text-align: left; }
+.mis-tareas-page .stat-value, .mis-tareas-page .stat-card--emphasis .stat-value { font-size: 1rem; }
+.mis-tareas-page .stat-label { font-size: .75rem; }
+.mis-tareas-page .tareas-cards { grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); }
+.mis-tareas-page .tarea-card { gap: .5rem; padding: .875rem; }
+.mis-tareas-page .tarea-card-nombre { -webkit-box-orient: vertical; -webkit-line-clamp: 2; display: -webkit-box; font-size: .875rem; font-weight: 700; line-height: 1.35; margin: 0; overflow: hidden; width: 100%; }
+.mis-tareas-page .tarea-card-meta { align-items: center; display: flex; flex-wrap: wrap; gap: .375rem .5rem; justify-content: space-between; margin-top: .25rem; }
+.mis-tareas-page .overdue-deposit-obligations { gap: .5rem; padding: .75rem 1rem; }
+.mis-tareas-page .overdue-deposit-obligations h2 { font-size: .875rem; }
+.mis-tareas-page .overdue-deposit-summary { align-items: center; display: flex; flex-wrap: wrap; gap: .5rem; justify-content: space-between; }
+.mis-tareas-page .overdue-deposit-summary p { align-items: center; color: var(--tv-danger-text); display: flex; font-size: .8125rem; gap: .5rem; margin: 0; }
+@media (max-width: 768px) { .mis-tareas-page .tareas-cards { grid-template-columns: 1fr; } }
