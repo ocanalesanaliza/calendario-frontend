@@ -120,6 +120,43 @@ describe('DepositDemoModal', () => {
     })))
   })
 
+  it('captures other payment sales with a required detail while keeping the sales discrepancy independent', async () => {
+    api.captureDepositClosure.mockResolvedValue({ report: report({ optimistic_version: 2, closures: [capturedClosure({ other_sales: '10.00', other_sales_reason: 'Convenio empresarial' })] }) })
+    renderModal()
+    await screen.findByText('Cierre del domingo 01 de noviembre de 2026')
+    fireEvent.change(screen.getByLabelText('Ventas totales *'), { target: { value: '100.00' } })
+    fireEvent.change(screen.getByLabelText('Ventas en efectivo *'), { target: { value: '70.00' } })
+    fireEvent.change(screen.getByLabelText('Ventas con tarjeta *'), { target: { value: '20.00' } })
+    fireEvent.change(screen.getByLabelText('Otros *'), { target: { value: '10.00' } })
+
+    expect(screen.queryByTestId('sales-discrepancy-panel')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Capturar ventas' }))
+    expect(await screen.findByText('Explica los otros medios de pago.')).toBeInTheDocument()
+    expect(api.captureDepositClosure).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('Detalle de otros medios *'), { target: { value: '  Convenio empresarial  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Capturar ventas' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar captura' }))
+
+    await waitFor(() => expect(api.captureDepositClosure).toHaveBeenCalledWith('opaque-report-id', 71, expect.objectContaining({
+      total_sales: '100.00', cash_sales: '70.00', card_sales: '20.00', other_sales: '10.00', other_sales_reason: 'Convenio empresarial', sales_discrepancy_reason: '',
+    })))
+  })
+
+  it('rejects a negative other payment amount', async () => {
+    renderModal()
+    await screen.findByText('Cierre del domingo 01 de noviembre de 2026')
+    fireEvent.change(screen.getByLabelText('Ventas totales *'), { target: { value: '100.00' } })
+    fireEvent.change(screen.getByLabelText('Ventas en efectivo *'), { target: { value: '70.00' } })
+    fireEvent.change(screen.getByLabelText('Ventas con tarjeta *'), { target: { value: '30.00' } })
+    fireEvent.change(screen.getByLabelText('Otros *'), { target: { value: '-1.00' } })
+    fireEvent.change(screen.getByLabelText('Explicación del descuadre *'), { target: { value: 'Prueba' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Capturar ventas' }))
+
+    expect(screen.queryByRole('button', { name: 'Confirmar captura' })).not.toBeInTheDocument()
+    expect(await screen.findByText('Ingresa un monto no negativo para otros medios.')).toBeInTheDocument()
+  })
+
   it('shows a localized sales discrepancy warning and requires a focused explanation before capture', async () => {
     api.openDepositReport.mockResolvedValue({ report: report({ readiness: { ready_to_submit: false, blockers: [] } }) })
     renderModal()
@@ -130,9 +167,9 @@ describe('DepositDemoModal', () => {
 
     expect(await screen.findByText(/Descuadre de ventas: L 10\.00/)).toBeInTheDocument()
     expect(screen.queryByText('Resuelto según validación del reporte.')).not.toBeInTheDocument()
-    expect(screen.getByText(/Las ventas totales no coinciden con efectivo más tarjeta/)).toBeInTheDocument()
+    expect(screen.getByText(/Las ventas totales no coinciden con efectivo, tarjeta y otros medios/)).toBeInTheDocument()
     const discrepancyPanel = screen.getByTestId('sales-discrepancy-panel')
-    expect(discrepancyPanel).toHaveTextContent('L 100.00 − L 70.00 − L 20.00 = L 10.00 por justificar')
+    expect(discrepancyPanel).toHaveTextContent('L 100.00 − L 70.00 − L 20.00 − L 0.00 = L 10.00 por justificar')
     expect(within(discrepancyPanel).getByLabelText('Explicación del descuadre *')).toBeInTheDocument()
     const explanation = screen.getByLabelText('Explicación del descuadre *')
     fireEvent.change(explanation, { target: { value: ' \n ' } })

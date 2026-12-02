@@ -67,6 +67,8 @@ function ClosureFinancialDetail({ closure, receipts }) {
         <div><dt>Ventas totales</dt><dd>{formatAmount(closure?.total_sales)}</dd></div>
         <div><dt>Ventas en efectivo</dt><dd>{formatAmount(closure?.cash_sales)}</dd></div>
         <div><dt>Ventas con tarjeta</dt><dd>{formatAmount(closure?.card_sales)}</dd></div>
+        <div><dt>Otros</dt><dd>{formatAmount(closure?.other_sales)}</dd></div>
+        {closure?.other_sales_reason && <div><dt>Detalle de otros medios</dt><dd>{closure.other_sales_reason}</dd></div>}
         <div><dt>Monto aplicado</dt><dd>{formatAmount(closure?.deposited_amount)}</dd></div>
         <div className="deposit-review-worklist__outstanding"><dt>Diferencia pendiente</dt><dd>{formatAmount(closure?.outstanding_amount)}</dd></div>
         {closure?.no_depositado_reason && <div><dt>Motivo de no depósito</dt><dd>{closure.no_depositado_reason}</dd></div>}

@@ -16,7 +16,7 @@ describe('DepositHistoryPage', () => {
     api.getDepositHistoryCompliance.mockResolvedValue({ branches: [{ id: 'opaque-branch-id', code: 'NTE', name: 'Sucursal Norte', state: 'resolved', obligations: [{ id: 'opaque-obligation-id', is_submitted: true }] }] })
     api.openSubmittedOverdueDepositReport.mockResolvedValue({
       report: {
-        id: 'opaque-report-id', state: 'submitted', closures: [{ id: 'opaque-closure-entry', closure_date: '2026-11-02', total_sales: '100.00', cash_sales: '100.00', card_sales: '0.00', no_depositado_reason: 'Bank closure' }],
+        id: 'opaque-report-id', state: 'submitted', closures: [{ id: 'opaque-closure-entry', closure_date: '2026-11-02', total_sales: '100.00', cash_sales: '80.00', card_sales: '0.00', other_sales: '20.00', other_sales_reason: 'Transferencia bancaria', no_depositado_reason: 'Bank closure' }],
         receipts: [{ id: 'opaque-receipt-id', reference: 'DEP-001', deposited_on: '2026-11-03', deposited_amount: '100.00', allocated_amount: '100.00', allocations: [{ id: 'opaque-allocation-id', closure_entry_id: 'opaque-closure-entry', allocated_amount: '100.00' }] }],
       },
     })
@@ -30,6 +30,8 @@ describe('DepositHistoryPage', () => {
     expect(api.openSubmittedOverdueDepositReport).toHaveBeenCalledWith('opaque-obligation-id')
     expect(await screen.findByText('DEP-001')).toBeInTheDocument()
     expect(screen.getByText(/Bank closure/)).toBeInTheDocument()
+    expect(screen.getByText('Otros')).toBeInTheDocument()
+    expect(screen.getByText(/Transferencia bancaria/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Capturar ventas' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Agregar comprobante' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Revisar y enviar reporte/ })).not.toBeInTheDocument()

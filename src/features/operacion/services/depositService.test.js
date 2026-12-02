@@ -35,7 +35,7 @@ describe('depositService', () => {
     api.apiRequest.mockResolvedValue(response({ report: { id: 'opaque-report-id', optimistic_version: 2 } }))
 
     await getDepositReport('opaque-report-id')
-    await captureDepositClosure('opaque-report-id', 71, { total_sales: '100.00', cash_sales: '80.00', card_sales: '20.00', expected_version: 1, idempotency_key: 'capture-key' })
+    await captureDepositClosure('opaque-report-id', 71, { total_sales: '100.00', cash_sales: '80.00', card_sales: '10.00', other_sales: '10.00', other_sales_reason: 'Convenio', expected_version: 1, idempotency_key: 'capture-key' })
     await addDepositReceipt('opaque-report-id', { deposited_amount: '80.00', reference: 'REF-1', deposited_on: '2026-11-02', expected_version: 2, idempotency_key: 'receipt-key' })
     await allocateDepositReceipt('opaque-report-id', 81, { closure_entry_id: 71, allocated_amount: '80.00', expected_version: 3, idempotency_key: 'allocation-key' })
     await declareNoDepositado('opaque-report-id', 72, { reason: 'Bank service unavailable', expected_version: 4, idempotency_key: 'no-deposit-key' })
@@ -43,7 +43,7 @@ describe('depositService', () => {
 
     expect(api.apiRequest.mock.calls).toEqual([
       ['/api/depositos/gs/reportes/opaque-report-id/', { method: 'GET' }],
-      ['/api/depositos/gs/reportes/opaque-report-id/cierres/71/capturar/', { method: 'POST', body: JSON.stringify({ total_sales: '100.00', cash_sales: '80.00', card_sales: '20.00', expected_version: 1, idempotency_key: 'capture-key' }) }],
+      ['/api/depositos/gs/reportes/opaque-report-id/cierres/71/capturar/', { method: 'POST', body: JSON.stringify({ total_sales: '100.00', cash_sales: '80.00', card_sales: '10.00', other_sales: '10.00', other_sales_reason: 'Convenio', expected_version: 1, idempotency_key: 'capture-key' }) }],
       ['/api/depositos/gs/reportes/opaque-report-id/comprobantes/', { method: 'POST', body: JSON.stringify({ deposited_amount: '80.00', reference: 'REF-1', deposited_on: '2026-11-02', expected_version: 2, idempotency_key: 'receipt-key' }) }],
       ['/api/depositos/gs/reportes/opaque-report-id/comprobantes/81/asignaciones/', { method: 'POST', body: JSON.stringify({ closure_entry_id: 71, allocated_amount: '80.00', expected_version: 3, idempotency_key: 'allocation-key' }) }],
       ['/api/depositos/gs/reportes/opaque-report-id/cierres/72/no-depositado/', { method: 'POST', body: JSON.stringify({ reason: 'Bank service unavailable', expected_version: 4, idempotency_key: 'no-deposit-key' }) }],

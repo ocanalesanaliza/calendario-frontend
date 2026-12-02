@@ -134,6 +134,20 @@ describe('DepositReviewWorklistModal', () => {
     expect(api.getDepositReviewDetail).toHaveBeenCalledExactlyOnceWith(occurrenceVirtualId, reportAvailableCase.id)
   })
 
+  it('shows other payment sales and their detail without changing receipt evidence', async () => {
+    const data = reportDetail()
+    data.closure = { ...data.closure, other_sales: '15.00', other_sales_reason: 'Transferencia bancaria' }
+    const { dialog } = await openReport(data)
+    const selected = within(dialog).getByRole('article', { name: 'En revisión · Cierre 2026-11-02' })
+
+    expect(selected).toHaveTextContent('Otros')
+    expect(selected).toHaveTextContent('L 15.00')
+    expect(selected).toHaveTextContent('Detalle de otros medios')
+    expect(selected).toHaveTextContent('Transferencia bancaria')
+    expect(selected).toHaveTextContent('Comprobantes aplicables')
+    expect(selected).toHaveTextContent('REF-001')
+  })
+
   it('preserves selected evidence and opaque decision identity after closing contextual detail', async () => {
     const data = reportDetail()
     const snapshot = structuredClone(data)
@@ -141,7 +155,7 @@ describe('DepositReviewWorklistModal', () => {
     const { dialog, trigger } = await openReport(data)
     const selected = within(dialog).getByRole('article', { name: 'En revisión · Cierre 2026-11-02' })
     expect([...selected.querySelectorAll('dd')].map((node) => node.textContent)).toEqual([
-      'L 100.00', 'L 60.00', 'L 40.00', 'L 75.00', 'L 25.00', 'El banco estaba cerrado', 'REF-001', '2026-11-03', 'L 75.00',
+      'L 100.00', 'L 60.00', 'L 40.00', 'L 0.00', 'L 75.00', 'L 25.00', 'El banco estaba cerrado', 'REF-001', '2026-11-03', 'L 75.00',
     ])
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(trigger).toHaveFocus())

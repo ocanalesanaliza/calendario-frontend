@@ -58,6 +58,7 @@ function FinancialSummary({ data, compact = false, separated = false }) {
     ['Ventas totales', values.total_sales],
     ['Efectivo del cierre', values.cash_sales],
     ['Ventas con tarjeta', values.card_sales],
+    ['Otros', values.other_sales],
   ]
   const reconciliation = [
     ['Monto ya aplicado', values.deposited_amount],
@@ -71,7 +72,7 @@ function FinancialSummary({ data, compact = false, separated = false }) {
   </div>
   if (!separated) return renderMetrics([...sales, ...reconciliation])
   return <div className="deposit-history-financial-groups">
-    <section aria-labelledby="deposit-history-sales-title"><h3 id="deposit-history-sales-title">Composición de ventas</h3>{renderMetrics(sales)}</section>
+    <section aria-labelledby="deposit-history-sales-title"><h3 id="deposit-history-sales-title">Composición de ventas</h3>{renderMetrics(sales)}{values.other_sales_reason && <p>Detalle de otros medios: {values.other_sales_reason}</p>}</section>
     <section aria-labelledby="deposit-history-reconciliation-title"><h3 id="deposit-history-reconciliation-title">Conciliación de efectivo</h3>{renderMetrics(reconciliation)}</section>
   </div>
 }
