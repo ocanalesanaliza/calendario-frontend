@@ -40,6 +40,7 @@ export default function DepositHistoryOverview({ history, branches, period, onOp
     { label: 'Monto ya aplicado', value: data.deposited_amount, icon: 'check', detail: applied === null ? 'Efectivo conciliado' : `${applied.toFixed(1)} % del efectivo` },
     { label: 'Efectivo del cierre', value: data.cash_sales, icon: 'archivo', detail: cashShare === null ? 'Efectivo registrado en los cierres' : `${cashShare.toFixed(1)} % de las ventas` },
     { label: 'Ventas totales', value: data.total_sales, icon: 'edificio', detail: <><span>Ventas con tarjeta</span>: <strong>{money(data.card_sales)}</strong></> },
+    { label: 'Otros', value: data.other_sales, icon: 'archivo', detail: 'Ventas por medios distintos de efectivo y tarjeta' },
   ]
 
   return <div className="deposit-history-overview">

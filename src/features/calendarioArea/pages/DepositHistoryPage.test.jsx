@@ -30,7 +30,7 @@ describe('DepositHistoryPage', () => {
     expect(api.openSubmittedOverdueDepositReport).toHaveBeenCalledWith('opaque-obligation-id')
     expect(await screen.findByText('DEP-001')).toBeInTheDocument()
     expect(screen.getByText(/Bank closure/)).toBeInTheDocument()
-    expect(screen.getByText('Otros')).toBeInTheDocument()
+    expect(screen.getAllByText('Otros')).not.toHaveLength(0)
     expect(screen.getByText(/Transferencia bancaria/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Capturar ventas' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Agregar comprobante' })).not.toBeInTheDocument()
@@ -86,7 +86,6 @@ describe('DepositHistoryPage', () => {
     const from = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`
     const to = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, '0')}`
     expect(api.getDepositHistory).toHaveBeenCalledWith({ from, to })
-    expect(screen.getByText('Período consultado:', { exact: false })).toHaveTextContent(/1–30 de noviembre de 2026/)
     expect(screen.getAllByText('Efectivo del cierre')).not.toHaveLength(0)
     expect(screen.getAllByText('Ventas totales')).not.toHaveLength(0)
     expect(screen.getAllByText('Ventas con tarjeta')).not.toHaveLength(0)
@@ -94,6 +93,7 @@ describe('DepositHistoryPage', () => {
     expect(screen.getByText('L 58,000.00')).toBeInTheDocument()
     expect(screen.getByText('L 10,000.00')).toBeInTheDocument()
     expect(screen.queryByText('Otros -')).not.toBeInTheDocument()
+    expect(screen.getByText('Período consultado:', { exact: false })).toHaveTextContent(/1–30 de noviembre de 2026/)
     expect(screen.getAllByText('L 18,000.00')[0]).not.toHaveClass('deposit-history-kpi-value--pending')
     expect(screen.getByTestId('deposit-history-layout')).toHaveAttribute('data-responsive-breakpoints', '375 768 1024 1440')
     const branch = screen.getByRole('button', { name: 'Ver cierres de NTE Sucursal Norte' })
