@@ -180,17 +180,81 @@ describe('DepositDemoModal', () => {
     expect(api.captureDepositClosure).not.toHaveBeenCalled()
   })
 
-  it('presents captured sales as a pending deposit and focuses the receipt form from its closure', async () => {
+  it('presents captured sales as a pending deposit and focuses the receipt form from the reconciliation panel', async () => {
     api.openDepositReport.mockResolvedValue({ report: report({
       readiness: { ready_to_submit: false, blockers: [{ code: 'closure_resolution_missing', closure_entry_id: 71, closure_date: '2026-11-01' }] },
       closures: [capturedClosure({ deposited_amount: '0.00', outstanding_amount: '4000.00', sales_discrepancy_amount: '0.00' })],
     }) })
     renderModal()
 
-    expect(await screen.findByText('Pendiente de depositar: L 4,000.00.')).toBeInTheDocument()
+    const card = (await screen.findByText('Cierre del domingo 01 de noviembre de 2026')).closest('article')
+    expect(within(card).getByText('L 4,000.00')).toBeInTheDocument()
+    expect(within(card).queryByText(/Pendiente de depositar/)).not.toBeInTheDocument()
     expect(screen.queryByText('Descuadre de ventas: L 0.00')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar comprobante' }))
+    expect(within(card).queryByRole('button', { name: 'Registrar comprobante' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar depósito' }))
     expect(screen.getByLabelText('Monto depositado *')).toHaveFocus()
+  })
+
+  it('shows progress counters for the capture and resolution steps', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      closures: [
+        capturedClosure({ outstanding_amount: '4000.00' }),
+        { ...capturedClosure({ id: 72, closure_date: '2026-11-02' }), sales_captured: false, total_sales: null, cash_sales: null, card_sales: null },
+      ],
+    }) })
+    renderModal()
+
+    const stepList = await screen.findByRole('list', { name: 'Pasos para preparar el depósito' })
+    const [captureStep, resolveStep] = within(stepList).getAllByRole('listitem')
+    expect(within(captureStep).getByText(/1 de 2/)).toBeInTheDocument()
+    expect(within(resolveStep).getByText(/0 de 2/)).toBeInTheDocument()
+  })
+
+  it('summarizes pending deposits and available receipt balance in the reconciliation panel', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      readiness: { ready_to_submit: false, blockers: [{ code: 'closure_resolution_missing', closure_entry_id: 71, closure_date: '2026-11-01' }] },
+      closures: [capturedClosure({ outstanding_amount: '4000.00' })],
+      receipts: [{ id: 81, reference: 'REF-1', deposited_amount: '2000.00', allocated_amount: '0.00', unallocated_amount: '2000.00', deposited_on: '2026-11-02', allocations: [] }],
+    }) })
+    renderModal()
+
+    const panel = (await screen.findByText('Pendiente por depositar')).closest('fieldset')
+    expect(within(panel).getByText('Pendiente por depositar')).toBeInTheDocument()
+    expect(within(panel).getByText('L 4,000.00')).toBeInTheDocument()
+    expect(within(panel).getByText('Saldo disponible en comprobantes')).toBeInTheDocument()
+    expect(within(panel).getByText('L 2,000.00')).toBeInTheDocument()
+  })
+
+  it('opens the receipt form from the reconciliation panel and focuses the amount', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      readiness: { ready_to_submit: false, blockers: [{ code: 'closure_resolution_missing', closure_entry_id: 71, closure_date: '2026-11-01' }] },
+      closures: [capturedClosure({ outstanding_amount: '4000.00' })],
+    }) })
+    renderModal()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar depósito' }))
+    expect(screen.getByLabelText('Monto depositado *')).toHaveFocus()
+    expect(screen.getByText('Pendiente por cubrir: L 4,000.00')).toBeInTheDocument()
+  })
+
+  it('applies a deposit from a closure card by preselection and prefilling the allocation', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      readiness: { ready_to_submit: false, blockers: [{ code: 'closure_resolution_missing', closure_entry_id: 71, closure_date: '2026-11-01' }] },
+      closures: [
+        capturedClosure({ outstanding_amount: '500.00' }),
+        capturedClosure({ id: 72, closure_date: '2026-11-02', outstanding_amount: '4000.00' }),
+      ],
+      receipts: [{ id: 81, reference: 'REF-1', deposited_amount: '1000.00', allocated_amount: '0.00', unallocated_amount: '1000.00', deposited_on: '2026-11-02', allocations: [] }],
+    }) })
+    renderModal()
+
+    const secondCard = (await screen.findByText('Cierre del lunes 02 de noviembre de 2026')).closest('article')
+    fireEvent.click(within(secondCard).getByRole('button', { name: 'Aplicar depósito' }))
+
+    expect(screen.getByLabelText('Cierre capturado *')).toHaveValue('72')
+    expect(screen.getByLabelText('Monto asignado *')).toHaveValue(1000)
+    expect(screen.getByLabelText('Monto asignado *')).toHaveFocus()
   })
 
   it('reveals the receipt form on demand and lets a declaration return to the available actions', async () => {
@@ -200,17 +264,18 @@ describe('DepositDemoModal', () => {
     }) })
     renderModal()
 
-    await screen.findByRole('button', { name: 'Registrar comprobante' })
+    await screen.findByRole('button', { name: 'Registrar depósito' })
     expect(screen.queryByText('Comprobantes')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar comprobante' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar depósito' }))
     expect(screen.getByLabelText('Monto depositado *')).toHaveFocus()
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar comprobante' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     expect(screen.queryByLabelText('Monto depositado *')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Registrar depósito' })).toHaveFocus()
 
     fireEvent.click(screen.getByRole('button', { name: 'Declarar no depositado' }))
     expect(screen.getByRole('button', { name: 'Cancelar declaración' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar declaración' }))
-    expect(screen.getByRole('button', { name: 'Registrar comprobante' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Registrar depósito' })).toBeInTheDocument()
   })
 
   it('prioritizes an existing receipt that fully covers the pending closure instead of offering conflicting actions', async () => {
@@ -236,9 +301,9 @@ describe('DepositDemoModal', () => {
     }) })
     renderModal()
 
-    expect(await screen.findByRole('button', { name: 'Registrar comprobante' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Registrar depósito' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Declarar no depositado' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Registrar comprobante' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar depósito' }))
     expect(screen.getByLabelText('Monto depositado *')).toHaveAttribute('max', '1500.00')
   })
 
@@ -348,7 +413,7 @@ describe('DepositDemoModal', () => {
     api.addDepositReceipt.mockResolvedValue({ report: { ...captured, optimistic_version: 3, receipts: [{ id: 81, reference: 'REF-1', deposited_amount: '70.00', unallocated_amount: '70.00', deposited_on: '2026-11-02', allocations: [] }] } })
     api.allocateDepositReceipt.mockResolvedValue({ report: { ...captured, optimistic_version: 4, receipts: [{ id: 81, reference: 'REF-1', deposited_amount: '70.00', unallocated_amount: '0.00', deposited_on: '2026-11-02', allocations: [{ id: 91, closure_entry_id: 71, allocated_amount: '70.00' }] }] } })
     renderModal()
-    fireEvent.click(await screen.findByRole('button', { name: 'Registrar comprobante' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar depósito' }))
     await screen.findByLabelText('Monto depositado *')
     fireEvent.change(screen.getByLabelText('Monto depositado *'), { target: { value: '70.00' } })
     fireEvent.change(screen.getByLabelText('Referencia *'), { target: { value: 'REF-1' } })
@@ -364,7 +429,7 @@ describe('DepositDemoModal', () => {
     await waitFor(() => expect(api.allocateDepositReceipt).toHaveBeenCalledWith('opaque-report-id', 81, expect.objectContaining({ closure_entry_id: 71, allocated_amount: '70.00', expected_version: 3 })))
   })
 
-  it('assigns the available receipt balance when it is lower than the selected closure balance', async () => {
+  it('prefills the assigned amount with the smallest balance when a closure is selected', async () => {
     api.openDepositReport.mockResolvedValue({ report: report({
       closures: [capturedClosure({ outstanding_amount: '3500.00' })],
       receipts: [{ id: 81, reference: 'REF-1', deposited_amount: '2000.00', unallocated_amount: '2000.00', deposited_on: '2026-11-02', allocations: [] }],
@@ -372,54 +437,8 @@ describe('DepositDemoModal', () => {
     renderModal()
 
     fireEvent.change(await screen.findByLabelText('Cierre capturado *'), { target: { value: '71' } })
-    const assignAvailableBalance = screen.getByRole('button', { name: 'Usar saldo disponible' })
-    expect(assignAvailableBalance).toHaveClass('tuvet-btn-ghost')
-    fireEvent.click(assignAvailableBalance)
 
     expect(screen.getByLabelText('Monto asignado *')).toHaveValue(2000)
-  })
-
-  it('assigns the selected closure balance when it is lower than the available receipt balance', async () => {
-    api.openDepositReport.mockResolvedValue({ report: report({
-      closures: [capturedClosure({ outstanding_amount: '3500.00' })],
-      receipts: [{ id: 81, reference: 'REF-1', deposited_amount: '4000.00', unallocated_amount: '4000.00', deposited_on: '2026-11-02', allocations: [] }],
-    }) })
-    renderModal()
-
-    fireEvent.change(await screen.findByLabelText('Cierre capturado *'), { target: { value: '71' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Usar saldo disponible' }))
-
-    expect(screen.getByLabelText('Monto asignado *')).toHaveValue(3500)
-  })
-
-  it('disables the available-balance action until a closure is selected and when the receipt balance is zero', async () => {
-    const availableReport = report({
-      closures: [capturedClosure({ outstanding_amount: '3500.00' })],
-      receipts: [{ id: 81, reference: 'REF-1', deposited_amount: '2000.00', unallocated_amount: '2000.00', deposited_on: '2026-11-02', allocations: [] }],
-    })
-    api.openDepositReport.mockResolvedValue({ report: availableReport })
-    const view = renderModal()
-
-    expect(await screen.findByRole('button', { name: 'Usar saldo disponible' })).toBeDisabled()
-    view.unmount()
-    api.openDepositReport.mockResolvedValue({ report: { ...availableReport, receipts: [{ ...availableReport.receipts[0], unallocated_amount: '0.00' }] } })
-    renderModal()
-
-    expect(await screen.findByRole('button', { name: 'Usar saldo disponible' })).toBeDisabled()
-  })
-
-  it('keeps the assigned amount editable after assigning the available balance', async () => {
-    api.openDepositReport.mockResolvedValue({ report: report({
-      closures: [capturedClosure({ outstanding_amount: '3500.00' })],
-      receipts: [{ id: 81, reference: 'REF-1', deposited_amount: '4000.00', unallocated_amount: '4000.00', deposited_on: '2026-11-02', allocations: [] }],
-    }) })
-    renderModal()
-
-    fireEvent.change(await screen.findByLabelText('Cierre capturado *'), { target: { value: '71' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Usar saldo disponible' }))
-    fireEvent.change(screen.getByLabelText('Monto asignado *'), { target: { value: '3250.00' } })
-
-    expect(screen.getByLabelText('Monto asignado *')).toHaveValue(3250)
   })
 
   it('renders historical pending closures as a separate reconciliation section', async () => {
@@ -472,7 +491,7 @@ describe('DepositDemoModal', () => {
 
     const selector = await screen.findByLabelText('Cierre capturado *')
     expect(within(selector).queryByRole('option', { name: 'jueves 29 de octubre de 2026' })).not.toBeInTheDocument()
-    expect(within(selector).getByRole('option', { name: 'viernes 30 de octubre de 2026' })).toBeInTheDocument()
+    expect(within(selector).getByRole('option', { name: 'viernes 30 de octubre de 2026 — pendiente L 50.00' })).toBeInTheDocument()
   })
 
   it('does not offer allocation or no-deposit actions after a receipt fully resolves its closure', async () => {
@@ -536,7 +555,7 @@ describe('DepositDemoModal', () => {
   it('validates incomplete receipt and allocation forms before sending a request', async () => {
     api.openDepositReport.mockResolvedValue({ report: report({ closures: [capturedClosure()] }) })
     renderModal()
-    fireEvent.click(await screen.findByRole('button', { name: 'Registrar comprobante' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar depósito' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Agregar comprobante' }))
     expect(await screen.findByText('Ingresa el monto depositado.')).toBeInTheDocument()
     expect(screen.getByLabelText('Monto depositado *')).toHaveFocus()
@@ -691,7 +710,7 @@ describe('DepositDemoModal', () => {
     expect(await screen.findByRole('button', { name: 'Asignar comprobante' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Registrar comprobante' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Declarar no depositado' })).not.toBeInTheDocument()
-    expect(within(screen.getByLabelText('Cierre capturado *')).getByRole('option', { name: 'domingo 01 de noviembre de 2026' })).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Cierre capturado *')).getByRole('option', { name: 'domingo 01 de noviembre de 2026 — pendiente L 30.00' })).toBeInTheDocument()
   })
 
   it('keeps sales values and trigger focus when capture confirmation is cancelled or closed with Escape', async () => {
@@ -783,7 +802,8 @@ describe('DepositDemoModal', () => {
     expect(await screen.findByText('Efectivo esperado')).toBeInTheDocument()
     expect(screen.getByText('Monto aplicado')).toBeInTheDocument()
     expect(screen.getByText('Pendiente de depósito')).toBeInTheDocument()
-    expect(screen.getByText('L 987.65')).toBeInTheDocument()
+    const closureCard = screen.getByText('Cierre del domingo 01 de noviembre de 2026').closest('article')
+    expect(within(closureCard).getByText('L 987.65')).toBeInTheDocument()
     expect(screen.getByText(/Descuadre de ventas: L 10\.00/)).toBeInTheDocument()
     expect(screen.getByText('Explicación del descuadre: Ajuste de caja')).toBeInTheDocument()
     expect(screen.queryByText('L 60.00')).not.toBeInTheDocument()
@@ -811,7 +831,8 @@ describe('DepositDemoModal', () => {
     expect(await screen.findByText('Monto depositado')).toBeInTheDocument()
     expect(screen.getAllByText('Monto asignado')).toHaveLength(2)
     expect(screen.getByText('Disponible para asignar')).toBeInTheDocument()
-    expect(screen.getByText('L 456.78')).toBeInTheDocument()
+    const receiptCard = screen.getByText('Comprobante REF-1').closest('article')
+    expect(within(receiptCard).getByText('L 456.78')).toBeInTheDocument()
     expect(screen.getByText(/Asignado al cierre domingo 01 de noviembre de 2026:/)).toBeInTheDocument()
     expect(screen.queryByText('L 63.00')).not.toBeInTheDocument()
   })

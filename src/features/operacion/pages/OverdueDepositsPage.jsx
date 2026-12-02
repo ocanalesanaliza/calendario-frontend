@@ -88,6 +88,6 @@ export default function OverdueDepositsPage() {
         </section>
       </EstadoCarga>
     </div>
-    {selected && <DepositDemoModal overdue={{ obligationId: selected.obligationId, report: selected.report, access: selected.access }} onClose={() => setSelected(null)} />}
+    {selected && <DepositDemoModal overdue={{ obligationId: selected.obligationId, report: selected.report, access: selected.access }} onClose={() => setSelected(null)} onSubmitted={() => { void load() }} />}
   </main>
 }

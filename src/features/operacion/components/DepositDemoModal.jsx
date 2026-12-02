@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Aviso, EstadoCarga, Field, FormSection, Modal } from '../../tuvet/components/TuvetUi'
 import '../../tuvet/tuvet.css'
 import { addDepositReceipt, allocateDepositReceipt, captureDepositClosure, declareNoDepositado, getDepositReport, openDepositReport, openOverdueDepositReport, submitDepositReport } from '../services/depositService'
@@ -41,6 +41,8 @@ function messageFor(error) {
 const hasReportedAmount = (value) => value !== null && value !== undefined
 const formatReportedAmount = (value) => hasReportedAmount(value) ? formatAmount(value) : 'No disponible'
 const amountInCents = (value) => Math.round(Number(value ?? 0) * 100)
+const isPendingDeposit = (closure) => hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) > 0
+const isResolvedClosure = (closure) => Boolean(closure.no_depositado_reason) || (hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) <= 0)
 
 function isValidReadiness(readiness) {
   return Boolean(readiness) && typeof readiness === 'object' && typeof readiness.ready_to_submit === 'boolean' && Array.isArray(readiness.blockers) && readiness.blockers.every((blocker) => blocker && typeof blocker.code === 'string')
@@ -57,6 +59,12 @@ function readinessMessage(blocker) {
     return `${receipt}${amount}Asigna el monto restante antes de enviar.`
   }
   return 'El reporte tiene una validación pendiente. Actualiza e inténtalo nuevamente.'
+}
+
+function closureOptionLabel(closure) {
+  return hasReportedAmount(closure.outstanding_amount)
+    ? `${formatSpanishDate(closure.closure_date)} — pendiente ${formatReportedAmount(closure.outstanding_amount)}`
+    : formatSpanishDate(closure.closure_date)
 }
 
 function closurePreparation(closure, blockers, readinessValid) {
@@ -86,7 +94,7 @@ function ConfirmationModal({ title, children, confirmLabel, onConfirm, onCancel,
   </Modal>
 }
 
-export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
+export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubmitted }) {
   const [report, setReport] = useState(overdue?.report ?? null)
   const [access, setAccess] = useState(overdue?.access ?? null)
   const [loading, setLoading] = useState(!overdue?.report)
@@ -104,12 +112,17 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
   const [focusTarget, setFocusTarget] = useState('')
   const [focusAttempt, setFocusAttempt] = useState(0)
   const [confirmation, setConfirmation] = useState(null)
+  const errorRef = useRef(null)
   const historicalClosures = report?.historical_pending_closures ?? []
   const selectableHistoricalClosures = historicalClosures.filter((closure) => Number(closure.outstanding_amount) > 0)
 
   useLayoutEffect(() => {
     if (focusTarget) document.querySelector(`[name="${focusTarget}"]`)?.focus()
   }, [focusAttempt, focusTarget])
+
+  useEffect(() => {
+    if (error) errorRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+  }, [error])
 
   function clearFieldError(name) {
     setFieldErrors((current) => {
@@ -246,17 +259,33 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
       : (report?.closures ?? []).find((item) => String(item.id) === String(values.closure_entry_id))
   }
 
-  function assignAvailableBalance(receiptItem) {
-    const values = allocations[receiptItem.id] ?? {}
-    const closure = allocationClosure(values)
+  function selectAllocationTarget(receiptItem, value) {
+    const next = allocationForTarget(allocations[receiptItem.id], value)
+    const closure = allocationClosure(next)
     const availableInCents = amountInCents(receiptItem.unallocated_amount)
     const outstandingInCents = amountInCents(closure?.outstanding_amount)
-    if (!closure || availableInCents <= 0 || outstandingInCents <= 0) return
-    setAllocations((current) => ({
-      ...current,
-      [receiptItem.id]: { ...(current[receiptItem.id] ?? {}), allocated_amount: (Math.min(availableInCents, outstandingInCents) / 100).toFixed(2) },
-    }))
+    if (closure && availableInCents > 0 && outstandingInCents > 0) {
+      next.allocated_amount = (Math.min(availableInCents, outstandingInCents) / 100).toFixed(2)
+    }
+    setAllocations((current) => ({ ...current, [receiptItem.id]: next }))
+    if (value) clearFieldError(`closure-${receiptItem.id}`)
+  }
+
+  function startAllocationForClosure(closure, targetValue) {
+    const receiptItem = applicableReceipts.find((item) => amountInCents(item.unallocated_amount) >= amountInCents(closure.outstanding_amount))
+      ?? applicableReceipts.reduce((best, item) => !best || amountInCents(item.unallocated_amount) > amountInCents(best.unallocated_amount) ? item : best, null)
+    if (!receiptItem) return
+    const next = allocationForTarget(allocations[receiptItem.id], targetValue)
+    const availableInCents = amountInCents(receiptItem.unallocated_amount)
+    const outstandingInCents = amountInCents(closure.outstanding_amount)
+    if (availableInCents > 0 && outstandingInCents > 0) {
+      next.allocated_amount = (Math.min(availableInCents, outstandingInCents) / 100).toFixed(2)
+    }
+    setAllocations((current) => ({ ...current, [receiptItem.id]: next }))
+    clearFieldError(`closure-${receiptItem.id}`)
     clearFieldError(`allocated-${receiptItem.id}`)
+    setFocusTarget(`allocated-${receiptItem.id}`)
+    setFocusAttempt((current) => current + 1)
   }
 
   function submitAllocation(event, receiptItem) {
@@ -301,10 +330,16 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
   const hasMeasuredPendingDeposits = eligibleClosures.some((closure) => hasReportedAmount(closure.outstanding_amount))
   const receiptCapacityInCents = Math.max(0, totalPendingDepositInCents - totalRegisteredReceiptsInCents)
   const canRegisterReceipt = !hasMeasuredPendingDeposits || receiptCapacityInCents > 0
+  const applicableReceipts = (report?.receipts ?? []).filter((item) => Number(item.unallocated_amount) > 0)
+  const totalAvailableInCents = applicableReceipts.reduce((total, item) => total + amountInCents(item.unallocated_amount), 0)
   const activeStepNumber = !allSalesCaptured ? 1 : (readyForReview || eligibleClosures.length === 0) ? 3 : 2
+  const currentClosures = report?.closures ?? []
+  const capturedSalesCount = currentClosures.filter((closure) => closure.sales_captured === true).length
+  const depositTargets = [...currentClosures, ...historicalClosures]
+  const resolvedDepositCount = depositTargets.filter(isResolvedClosure).length
   const depositSteps = [
-    { label: 'Capturar ventas', instruction: '' },
-    { label: 'Resolver depósitos', instruction: 'Registra y asigna comprobantes, o declara los cierres sin depósito.' },
+    { label: 'Capturar ventas', instruction: '', meta: currentClosures.length > 0 ? `${capturedSalesCount} de ${currentClosures.length}` : '' },
+    { label: 'Resolver depósitos', instruction: 'Registra y asigna comprobantes, o declara los cierres sin depósito.', meta: depositTargets.length > 0 ? `${resolvedDepositCount} de ${depositTargets.length}` : '' },
     { label: 'Revisar y enviar', instruction: 'Verifica todo antes de enviar.' },
   ]
   const activeStep = depositSteps[activeStepNumber - 1]
@@ -324,13 +359,15 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
   }
 
   function startReceiptCapture() {
-    if (receiptFormOpen) {
-      setReceiptFormOpen(false)
-      return
-    }
     setDeclarationsOpen({})
     setReceiptFormOpen(true)
     setFocusTarget('deposited-amount')
+    setFocusAttempt((current) => current + 1)
+  }
+
+  function cancelReceiptCapture() {
+    setReceiptFormOpen(false)
+    setFocusTarget('register-deposit')
     setFocusAttempt((current) => current + 1)
   }
 
@@ -367,7 +404,11 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
     setConfirmation(null)
     const submission = { expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() }
     if (requiresSubstituteReason) submission.substitute_reason = trimmedSubstituteReason
-    void mutate('submit', () => submitDepositReport(report.id, submission))
+    void mutate('submit', async () => {
+      const data = await submitDepositReport(report.id, submission)
+      onSubmitted?.()
+      return data
+    })
   }
 
   const footer = <><button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={onClose} disabled={Boolean(saving)}>Cerrar</button>{report?.state !== 'submitted' && activeStepNumber === 3 && <button type="button" className="tuvet-btn" onClick={(event) => { event.currentTarget.focus(); if (readyForReview && canSubmit && validateSubstituteReason()) setConfirmation({ type: 'submit' }) }} disabled={!readyForReview || !canSubmit || !substituteReasonReady || Boolean(saving)} aria-describedby={!readyForReview ? 'deposit-submit-blockers' : undefined} aria-busy={saving === 'submit'}>{saving === 'submit' ? 'Enviando reporte…' : 'Revisar y enviar reporte'}</button>}</>
@@ -380,12 +421,12 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
         {report?.occurrence?.branch_code && <span>Sucursal: <strong>{report.occurrence.branch_code}</strong></span>}
       </div>
       <EstadoCarga loading={loading} error={error && !report ? error : ''} onRetry={recoverReport} empty={!loading && !error && report && report.closures?.length === 0} emptyText="El reporte no contiene cierres proporcionados por el servidor.">
-        {error && report && <Aviso tipo="error">{error} <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={recoverReport} disabled={Boolean(saving)}>Actualizar reporte</button></Aviso>}
+        {error && report && <div ref={errorRef}><Aviso tipo="error">{error} <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={recoverReport} disabled={Boolean(saving)}>Actualizar reporte</button></Aviso></div>}
         {!canReadDraft && report?.state !== 'submitted' ? <Aviso tipo="warning">No tienes permiso para preparar este reporte vencido.</Aviso> : report?.state === 'submitted' ? <Aviso tipo="success">{overdue ? 'El reporte vencido ya fue enviado y es de solo lectura.' : 'El reporte fue enviado correctamente.'}</Aviso> : <>
-          <section className="deposit-readiness" aria-labelledby="deposit-readiness-title" aria-live="polite">
+          <section className="deposit-readiness" aria-labelledby="deposit-readiness-title">
             <h3 id="deposit-readiness-title">Preparación del reporte</h3>
             <ol className="deposit-step-list" aria-label="Pasos para preparar el depósito">
-              {depositSteps.map((step, index) => <li key={step.label} className={index + 1 === activeStepNumber ? 'is-current' : index + 1 < activeStepNumber ? 'is-complete' : ''}><span aria-hidden="true">{index + 1 < activeStepNumber ? '✓' : index + 1}</span><span>{step.label}</span></li>)}
+              {depositSteps.map((step, index) => <li key={step.label} aria-current={index + 1 === activeStepNumber ? 'step' : undefined} className={index + 1 === activeStepNumber ? 'is-current' : index + 1 < activeStepNumber ? 'is-complete' : ''}><span aria-hidden="true">{index + 1 < activeStepNumber ? '✓' : index + 1}</span><span>{step.label}{step.meta && <span className="deposit-step-meta"> · {step.meta}</span>}</span></li>)}
             </ol>
             <div className={`deposit-readiness-state ${readyForReview ? 'is-ready' : ''}`} role="status">{readyForReview ? 'Listo para revisión y envío.' : <><strong>Paso activo: {activeStep.label}</strong><span>{activeStep.instruction}</span></>}</div>
             {!readyForReview && <ul id="deposit-submit-blockers" className="deposit-readiness-blockers">{readinessBlockers.map((blocker, index) => <li key={`${blocker.code}-${blocker.closure_entry_id ?? index}`}>{readinessMessage(blocker)}</li>)}</ul>}
@@ -393,24 +434,42 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
           {activeStepNumber === 3 && requiresSubstituteReason && <FormSection title="Envío sustituto" description="Registra el motivo autorizado para este envío.">
             <Field label="Motivo de envío sustituto" required error={substituteReasonTouched ? fieldErrors['substitute-reason'] : undefined}><input name="substitute-reason" type="text" disabled={!canSubmit} value={substituteReason} onChange={(event) => updateSubstituteReason(event.target.value)} onBlur={() => { setSubstituteReasonTouched(true); validateSubstituteReason() }} /></Field>
           </FormSection>}
+          {activeStepNumber === 2 && <FormSection title="Conciliación" description="Registra el depósito una sola vez y aplícalo a los cierres pendientes.">
+            <div className="deposit-reconciliation-summary">
+              <div><span>Pendiente por depositar</span><strong>{hasMeasuredPendingDeposits ? formatAmount(totalPendingDepositInCents / 100) : 'Sin calcular'}</strong></div>
+              <div><span>Saldo disponible en comprobantes</span><strong>{formatAmount(totalAvailableInCents / 100)}</strong></div>
+            </div>
+            {receiptFormOpen && canRegisterReceipt ? <form onSubmit={submitReceipt} className="deposit-flow-form deposit-reconciliation-form" noValidate>
+              <Field label="Monto depositado" required hint={hasMeasuredPendingDeposits ? `Pendiente por cubrir: ${formatAmount(receiptCapacityInCents / 100)}` : undefined} error={fieldErrors['deposited-amount']}><input name="deposited-amount" type="number" min="0" max={hasMeasuredPendingDeposits ? (receiptCapacityInCents / 100).toFixed(2) : undefined} step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={receipt.deposited_amount} onChange={(event) => { setReceipt((current) => ({ ...current, deposited_amount: event.target.value })); if (event.target.value.trim()) clearFieldError('deposited-amount') }} /></Field>
+              <Field label="Referencia" required error={fieldErrors['deposit-reference']}><input name="deposit-reference" type="text" disabled={!canPrepareDraft} value={receipt.reference} onChange={(event) => { setReceipt((current) => ({ ...current, reference: event.target.value })); if (event.target.value.trim()) clearFieldError('deposit-reference') }} /></Field>
+              <Field label="Fecha de depósito" required error={fieldErrors['deposited-on']}><input name="deposited-on" type="date" disabled={!canPrepareDraft} value={receipt.deposited_on} onChange={(event) => { setReceipt((current) => ({ ...current, deposited_on: event.target.value })); if (event.target.value.trim()) clearFieldError('deposited-on') }} /></Field>
+              <div className="deposit-reconciliation-form-actions">
+                <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={cancelReceiptCapture} disabled={Boolean(saving)}>Cancelar</button>
+                <button type="submit" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} aria-busy={saving === 'receipt'}>{saving === 'receipt' ? 'Agregando comprobante…' : 'Agregar comprobante'}</button>
+              </div>
+            </form> : <div className="deposit-reconciliation-actions">
+              <button type="button" name="register-deposit" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving) || !canRegisterReceipt} onClick={startReceiptCapture}>Registrar depósito</button>
+              {!canRegisterReceipt && <p className="deposit-flow-notice">El saldo de tus comprobantes ya cubre todo lo pendiente por depositar.</p>}
+            </div>}
+          </FormSection>}
           {activeStepNumber < 3 && <FormSection title={activeStepNumber === 1 ? 'Cierres pendientes' : 'Cierres'} description={activeStepNumber === 1 ? 'Captura las ventas de cada cierre para continuar.' : 'Resuelve cada cierre pendiente con un comprobante o una declaración.'}>
             <div className="deposit-flow-list">
               {(report?.closures ?? []).filter((closure) => activeStepNumber === 2 || !closure.sales_captured).map((closure) => {
                 const preparation = closurePreparation(closure, readinessBlockers, readinessValid)
                 return <article className="deposit-flow-card" key={closure.id}>
                 <h3>Cierre del {formatSpanishDate(closure.closure_date)}</h3>
-                {closure.sales_captured && <p className={`deposit-closure-status ${preparation.resolved ? 'is-resolved' : ''}`} role="status">{preparation.status}</p>}
-                {closure.sales_captured && <><p className="deposit-sales-summary" role="status">Ventas capturadas · Total: {formatReportedAmount(closure.total_sales)} · Tarjeta: {formatReportedAmount(closure.card_sales)} · Otros: {formatReportedAmount(closure.other_sales)}</p>{closure.other_sales_reason && <p role="status">Detalle de otros medios: {closure.other_sales_reason}</p>}<div className="deposit-closure-metrics"><div><span>Efectivo esperado</span><strong>{formatReportedAmount(closure.cash_sales)}</strong></div><div><span>Monto aplicado</span><strong>{formatReportedAmount(closure.deposited_amount)}</strong></div><div className="is-pending"><span>Pendiente de depósito</span><strong>{formatReportedAmount(closure.outstanding_amount)}</strong></div></div>{hasReportedAmount(closure.sales_discrepancy_amount) && Number(closure.sales_discrepancy_amount) !== 0 && <p className="deposit-sales-discrepancy-summary" role="status">Descuadre de ventas: {formatReportedAmount(closure.sales_discrepancy_amount)}</p>}{closure.sales_discrepancy_reason && <p role="status">Explicación del descuadre: {closure.sales_discrepancy_reason}</p>}</>}
-                {closure.no_depositado_reason ? <p role="status">No depositado: {closure.no_depositado_reason}</p> : <>
+                {closure.sales_captured && !isPendingDeposit(closure) && <p className={`deposit-closure-status ${preparation.resolved ? 'is-resolved' : ''}`}>{preparation.status}</p>}
+                {closure.sales_captured && <><p className="deposit-sales-summary">Ventas capturadas · Total: {formatReportedAmount(closure.total_sales)} · Efectivo: {formatReportedAmount(closure.cash_sales)} · Tarjeta: {formatReportedAmount(closure.card_sales)} · Otros: {formatReportedAmount(closure.other_sales)}</p>{closure.other_sales_reason && <p>Detalle de otros medios: {closure.other_sales_reason}</p>}<div className="deposit-closure-metrics"><div><span>Efectivo esperado</span><strong>{formatReportedAmount(closure.cash_sales)}</strong></div><div><span>Monto aplicado</span><strong>{formatReportedAmount(closure.deposited_amount)}</strong></div><div className="is-pending"><span>Pendiente de depósito</span><strong>{formatReportedAmount(closure.outstanding_amount)}</strong></div></div>{hasReportedAmount(closure.sales_discrepancy_amount) && Number(closure.sales_discrepancy_amount) !== 0 && <p className="deposit-sales-discrepancy-summary">Descuadre de ventas: {formatReportedAmount(closure.sales_discrepancy_amount)}</p>}{closure.sales_discrepancy_reason && <p>Explicación del descuadre: {closure.sales_discrepancy_reason}</p>}</>}
+                {closure.no_depositado_reason ? <p>No depositado: {closure.no_depositado_reason}</p> : <>
                   {!closure.sales_captured &&
                   (() => {
                     const values = sales[closure.id] ?? emptySales
                     const discrepancy = salesDiscrepancy(values)
                     return <form onSubmit={(event) => submitSales(event, closure)} className="deposit-flow-form deposit-sales-form" noValidate>
                       <div className="deposit-sales-inputs">
-                        <Field label="Ventas totales" required error={fieldErrors[`total-sales-${closure.id}`]}><input name={`total-sales-${closure.id}`} type="number" min="0" step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={values.total_sales} onChange={(event) => updateSales(closure.id, 'total_sales', event.target.value)} /></Field>
-                         <Field label="Ventas con tarjeta" required error={fieldErrors[`card-sales-${closure.id}`]}><input name={`card-sales-${closure.id}`} type="number" min="0" step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={values.card_sales} onChange={(event) => updateSales(closure.id, 'card_sales', event.target.value)} /></Field>
+                        <Field label="Ventas totales" required full error={fieldErrors[`total-sales-${closure.id}`]}><input name={`total-sales-${closure.id}`} type="number" min="0" step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={values.total_sales} onChange={(event) => updateSales(closure.id, 'total_sales', event.target.value)} /></Field>
                          <Field label="Ventas en efectivo" required error={fieldErrors[`cash-sales-${closure.id}`]}><input name={`cash-sales-${closure.id}`} type="number" min="0" step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={values.cash_sales} onChange={(event) => updateSales(closure.id, 'cash_sales', event.target.value)} /></Field>
+                         <Field label="Ventas con tarjeta" required error={fieldErrors[`card-sales-${closure.id}`]}><input name={`card-sales-${closure.id}`} type="number" min="0" step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={values.card_sales} onChange={(event) => updateSales(closure.id, 'card_sales', event.target.value)} /></Field>
                          <Field label="Otros" required error={fieldErrors[`other-sales-${closure.id}`]}><input name={`other-sales-${closure.id}`} type="number" min="0" step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={values.other_sales} onChange={(event) => updateSales(closure.id, 'other_sales', event.target.value)} /></Field>
                        </div>
                        <Field label="Detalle de otros medios" required={Number(values.other_sales) > 0} error={fieldErrors[`other-sales-reason-${closure.id}`]}><input name={`other-sales-reason-${closure.id}`} type="text" disabled={!canPrepareDraft} value={values.other_sales_reason} onChange={(event) => updateSales(closure.id, 'other_sales_reason', event.target.value)} /></Field>
@@ -421,37 +480,28 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose }) {
                   {activeStepNumber === 2 && isEligibleForDeposit(closure) && (declarationsOpen[closure.id] ? <form onSubmit={(event) => submitNoDepositado(event, closure)} className="deposit-flow-inline" noValidate>
                     <Field label="Motivo de no depositado" required error={fieldErrors[`no-deposit-reason-${closure.id}`]}><input name={`no-deposit-reason-${closure.id}`} type="text" disabled={!canPrepareDraft} value={reasons[closure.id] ?? ''} onChange={(event) => { setReasons((current) => ({ ...current, [closure.id]: event.target.value })); if (event.target.value.trim()) clearFieldError(`no-deposit-reason-${closure.id}`) }} /></Field>
                     <div className="deposit-declaration-actions"><button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => cancelNoDepositDeclaration(closure.id)} disabled={Boolean(saving)}>Cancelar declaración</button><button type="submit" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} aria-busy={saving === `no-deposit-${closure.id}`}>{saving === `no-deposit-${closure.id}` ? 'Guardando declaración…' : 'Guardar declaración'}</button></div>
-                  </form> : <div className="deposit-closure-actions">{canRegisterReceipt && <button type="button" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} onClick={startReceiptCapture}>Registrar comprobante</button>}{(report?.receipts ?? []).length === 0 && <button type="button" className="tuvet-btn tuvet-btn-secondary" disabled={!canPrepareDraft || !allSalesCaptured || Boolean(saving)} onClick={() => startNoDepositDeclaration(closure.id)}>Declarar no depositado</button>}</div>)}
+                  </form> : <div className="deposit-closure-actions">{applicableReceipts.length > 0 && <button type="button" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} onClick={() => startAllocationForClosure(closure, String(closure.id))}>Aplicar depósito</button>}{(report?.receipts ?? []).length === 0 && <button type="button" className="tuvet-btn tuvet-btn-secondary" disabled={!canPrepareDraft || !allSalesCaptured || Boolean(saving)} onClick={() => startNoDepositDeclaration(closure.id)}>Declarar no depositado</button>}</div>)}
                 </>}
               </article>})}
             </div>
           </FormSection>}
           {activeStepNumber === 2 && historicalClosures.length > 0 && <section className="deposit-historical-reconciliation" aria-labelledby="deposit-historical-reconciliation-title">
             <h3 id="deposit-historical-reconciliation-title">Conciliación de cierres pendientes</h3>
-            <div className="deposit-flow-list">{historicalClosures.map((closure) => <article className="deposit-flow-card" key={closure.id}><h3>Cierre del {formatSpanishDate(closure.closure_date)}</h3><div className="deposit-pending-closure-metrics" data-testid="pending-closure-metrics" data-responsive-breakpoints="375 768 1024 1440"><div className="deposit-pending-closure-metric"><span>Efectivo del cierre</span><strong>{formatReportedAmount(closure.cash_sales)}</strong></div><div className="deposit-pending-closure-metric"><span>Monto ya aplicado</span><strong>{formatReportedAmount(closure.deposited_amount)}</strong></div><div className="deposit-pending-closure-metric"><span>Pendiente por aplicar</span><strong>{formatReportedAmount(closure.outstanding_amount)}</strong></div></div></article>)}</div>
+            <div className="deposit-flow-list">{historicalClosures.map((closure) => <article className="deposit-flow-card" key={closure.id}><h3>Cierre del {formatSpanishDate(closure.closure_date)}</h3><div className="deposit-pending-closure-metrics" data-testid="pending-closure-metrics" data-responsive-breakpoints="375 768 1024 1440"><div className="deposit-pending-closure-metric"><span>Efectivo del cierre</span><strong>{formatReportedAmount(closure.cash_sales)}</strong></div><div className="deposit-pending-closure-metric"><span>Monto ya aplicado</span><strong>{formatReportedAmount(closure.deposited_amount)}</strong></div><div className="deposit-pending-closure-metric"><span>Pendiente por aplicar</span><strong>{formatReportedAmount(closure.outstanding_amount)}</strong></div></div>{applicableReceipts.length > 0 && <div className="deposit-closure-actions"><button type="button" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} onClick={() => startAllocationForClosure(closure, `historical:${closure.id}`)}>Aplicar depósito</button></div>}</article>)}</div>
           </section>}
-          {activeStepNumber === 2 && eligibleClosures.length > 0 && (receiptFormOpen || (report?.receipts ?? []).length > 0) && <FormSection title="Comprobantes" description="Registra un comprobante y asígnalo a un cierre pendiente.">
-            {receiptFormOpen && canRegisterReceipt && <form onSubmit={submitReceipt} className="deposit-flow-form" noValidate>
-              <Field label="Monto depositado" required error={fieldErrors['deposited-amount']}><input name="deposited-amount" type="number" min="0" max={hasMeasuredPendingDeposits ? (receiptCapacityInCents / 100).toFixed(2) : undefined} step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={receipt.deposited_amount} onChange={(event) => { setReceipt((current) => ({ ...current, deposited_amount: event.target.value })); if (event.target.value.trim()) clearFieldError('deposited-amount') }} /></Field>
-              <Field label="Referencia" required error={fieldErrors['deposit-reference']}><input name="deposit-reference" type="text" disabled={!canPrepareDraft} value={receipt.reference} onChange={(event) => { setReceipt((current) => ({ ...current, reference: event.target.value })); if (event.target.value.trim()) clearFieldError('deposit-reference') }} /></Field>
-              <Field label="Fecha de depósito" required error={fieldErrors['deposited-on']}><input name="deposited-on" type="date" disabled={!canPrepareDraft} value={receipt.deposited_on} onChange={(event) => { setReceipt((current) => ({ ...current, deposited_on: event.target.value })); if (event.target.value.trim()) clearFieldError('deposited-on') }} /></Field>
-              <button type="submit" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} aria-busy={saving === 'receipt'}>{saving === 'receipt' ? 'Agregando comprobante…' : 'Agregar comprobante'}</button>
-            </form>}
+          {activeStepNumber === 2 && (report?.receipts ?? []).length > 0 && <FormSection title="Comprobantes registrados" description="Consulta el saldo de cada comprobante y aplícalo a un cierre pendiente.">
             {(report?.receipts ?? []).map((receiptItem) => <article className="deposit-flow-card deposit-receipt-card" key={receiptItem.id}><header className="deposit-receipt-header"><div><h3>Comprobante {receiptItem.reference}</h3><p>{formatSpanishDate(receiptItem.deposited_on)}</p></div><strong>{formatReportedAmount(receiptItem.deposited_amount)}</strong></header><div className="deposit-closure-metrics deposit-receipt-metrics"><div><span>Monto depositado</span><strong>{formatReportedAmount(receiptItem.deposited_amount)}</strong></div>{hasReportedAmount(receiptItem.allocated_amount) && <div><span>Monto asignado</span><strong>{formatReportedAmount(receiptItem.allocated_amount)}</strong></div>}{hasReportedAmount(receiptItem.unallocated_amount) && <div className={Number(receiptItem.unallocated_amount) > 0 ? 'is-pending' : ''}><span>Disponible para asignar</span><strong>{formatReportedAmount(receiptItem.unallocated_amount)}</strong></div>}</div>{(receiptItem.allocations ?? []).map((allocation, index) => { const closure = allocation.historical_closure_id ? historicalClosures.find((item) => item.id === allocation.historical_closure_id) : (report?.closures ?? []).find((item) => String(item.id) === String(allocation.closure_entry_id)); return <p className="deposit-receipt-allocation" key={allocation.id ?? `${allocation.historical_closure_id ?? allocation.closure_entry_id}-${index}`}>Asignado al cierre {formatSpanishDate(closure?.closure_date)}: <strong>{formatReportedAmount(allocation.allocated_amount)}</strong></p> })}
               {hasReportedAmount(receiptItem.unallocated_amount) && (selectableCurrentClosures.length > 0 || selectableHistoricalClosures.length > 0) && (() => {
-                const allocation = allocations[receiptItem.id] ?? {}
-                const closure = allocationClosure(allocation)
-                const canAssignAvailableBalance = canPrepareDraft && !saving && Number(receiptItem.unallocated_amount) > 0 && Number(closure?.outstanding_amount) > 0
                 return <form onSubmit={(event) => submitAllocation(event, receiptItem)} className="deposit-flow-inline deposit-allocation-form" noValidate>
-                <Field label="Cierre capturado" required error={fieldErrors[`closure-${receiptItem.id}`]}><select name={`closure-${receiptItem.id}`} disabled={!canPrepareDraft} value={(allocations[receiptItem.id] ?? {}).historical_closure_id ? `historical:${(allocations[receiptItem.id] ?? {}).historical_closure_id}` : (allocations[receiptItem.id] ?? {}).closure_entry_id ?? ''} onChange={(event) => { const value = event.target.value; setAllocations((current) => ({ ...current, [receiptItem.id]: allocationForTarget(current[receiptItem.id], value) })); if (value) clearFieldError(`closure-${receiptItem.id}`) }}><option value="">Selecciona un cierre</option>{selectableCurrentClosures.length > 0 && <optgroup label="Cierres actuales">{selectableCurrentClosures.map((closure) => <option value={closure.id} key={closure.id}>{formatSpanishDate(closure.closure_date)}</option>)}</optgroup>}{selectableHistoricalClosures.length > 0 && <optgroup label="Cierres pendientes históricos">{selectableHistoricalClosures.map((closure) => <option value={`historical:${closure.id}`} key={closure.id}>{formatSpanishDate(closure.closure_date)}</option>)}</optgroup>}</select></Field>
-                <div className="deposit-allocation-amount"><Field label="Monto asignado" required error={fieldErrors[`allocated-${receiptItem.id}`]}><input name={`allocated-${receiptItem.id}`} type="number" min="0" step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={(allocations[receiptItem.id] ?? {}).allocated_amount ?? ''} onChange={(event) => { setAllocations((current) => ({ ...current, [receiptItem.id]: { ...(current[receiptItem.id] ?? {}), allocated_amount: event.target.value } })); if (event.target.value.trim()) clearFieldError(`allocated-${receiptItem.id}`) }} /></Field><button type="button" className="tuvet-btn tuvet-btn-ghost" onClick={() => assignAvailableBalance(receiptItem)} disabled={!canAssignAvailableBalance}>Usar saldo disponible</button></div>
+                <Field label="Cierre capturado" required error={fieldErrors[`closure-${receiptItem.id}`]}><select name={`closure-${receiptItem.id}`} disabled={!canPrepareDraft} value={(allocations[receiptItem.id] ?? {}).historical_closure_id ? `historical:${(allocations[receiptItem.id] ?? {}).historical_closure_id}` : (allocations[receiptItem.id] ?? {}).closure_entry_id ?? ''} onChange={(event) => selectAllocationTarget(receiptItem, event.target.value)}><option value="">Selecciona un cierre</option>{selectableCurrentClosures.length > 0 && <optgroup label="Cierres actuales">{selectableCurrentClosures.map((closure) => <option value={closure.id} key={closure.id}>{closureOptionLabel(closure)}</option>)}</optgroup>}{selectableHistoricalClosures.length > 0 && <optgroup label="Cierres pendientes históricos">{selectableHistoricalClosures.map((closure) => <option value={`historical:${closure.id}`} key={closure.id}>{closureOptionLabel(closure)}</option>)}</optgroup>}</select></Field>
+                <div className="deposit-allocation-amount"><Field label="Monto asignado" required error={fieldErrors[`allocated-${receiptItem.id}`]}><input name={`allocated-${receiptItem.id}`} type="number" min="0" step="0.01" inputMode="decimal" disabled={!canPrepareDraft} value={(allocations[receiptItem.id] ?? {}).allocated_amount ?? ''} onChange={(event) => { setAllocations((current) => ({ ...current, [receiptItem.id]: { ...(current[receiptItem.id] ?? {}), allocated_amount: event.target.value } })); if (event.target.value.trim()) clearFieldError(`allocated-${receiptItem.id}`) }} /></Field></div>
                 <div className="deposit-allocation-submit"><button type="submit" className="tuvet-btn" onClick={(event) => event.currentTarget.focus()} disabled={!canPrepareDraft || Boolean(saving)} aria-busy={saving === `allocation-${receiptItem.id}`}>Asignar comprobante</button></div>
               </form>
               })()}
             </article>)}
           </FormSection>}
           {activeStepNumber === 3 && <FormSection title="Resumen" description="Información final del reporte; el servidor conserva la decisión de envío.">
-            <div className="deposit-flow-list">{(report?.closures ?? []).map((closure) => <article className="deposit-flow-card" key={closure.id}><h3>Cierre del {formatSpanishDate(closure.closure_date)}</h3><p className="deposit-closure-status" role="status">{closurePreparation(closure, readinessBlockers, readinessValid).status}</p>{closure.no_depositado_reason && <p>No depositado: {closure.no_depositado_reason}</p>}</article>)}{(report?.receipts ?? []).map((receiptItem) => <article className="deposit-flow-card" key={receiptItem.id}><h3>Comprobante {receiptItem.reference}</h3><p>{formatReportedAmount(receiptItem.deposited_amount)} · {formatSpanishDate(receiptItem.deposited_on)}</p></article>)}</div>
+            <div className="deposit-flow-list">{(report?.closures ?? []).map((closure) => <article className="deposit-flow-card" key={closure.id}><h3>Cierre del {formatSpanishDate(closure.closure_date)}</h3><p className="deposit-closure-status">{closurePreparation(closure, readinessBlockers, readinessValid).status}</p>{closure.no_depositado_reason && <p>No depositado: {closure.no_depositado_reason}</p>}</article>)}{(report?.receipts ?? []).map((receiptItem) => <article className="deposit-flow-card" key={receiptItem.id}><h3>Comprobante {receiptItem.reference}</h3><p>{formatReportedAmount(receiptItem.deposited_amount)} · {formatSpanishDate(receiptItem.deposited_on)}</p></article>)}</div>
           </FormSection>}
         </>}
       </EstadoCarga>
