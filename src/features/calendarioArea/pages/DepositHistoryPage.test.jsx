@@ -76,7 +76,7 @@ describe('DepositHistoryPage', () => {
   })
 
   it('renders formatted KPI, period context, compact branch rows, and opaque drill-downs', async () => {
-    api.getDepositHistory.mockResolvedValue({ summary: { total_sales: '58000.00', cash_sales: '40000.00', card_sales: '18000.00', deposited_amount: '40000.00', outstanding_amount: '18000.00' }, branches: [{ id: 'opaque-branch-id', code: 'NTE', name: 'Sucursal Norte' }] })
+    api.getDepositHistory.mockResolvedValue({ summary: { total_sales: '58000.00', cash_sales: '40000.00', card_sales: '18000.00', other_sales: '10000.00', deposited_amount: '40000.00', outstanding_amount: '18000.00' }, branches: [{ id: 'opaque-branch-id', code: 'NTE', name: 'Sucursal Norte' }] })
     api.getDepositHistoryBranch.mockResolvedValue({ branch: { code: 'NTE', name: 'Sucursal Norte' }, closures: [{ id: 'opaque-closure-id', closure_date: '2026-11-02', total_sales: '58000.00', cash_sales: '40000.00', card_sales: '18000.00', deposited_amount: '40000.00', outstanding_amount: '18000.00', reconciliation_status: 'pending_reconciliation' }] })
     api.getDepositHistoryClosure.mockResolvedValue({ closure: { closure_date: '2026-11-02', total_sales: '58000.00', cash_sales: '40000.00', card_sales: '18000.00', deposited_amount: '40000.00', outstanding_amount: '18000.00', reconciliation_status: 'reconciled' }, receipts: [{ reference: 'DEP-001', deposited_on: '2026-11-03', allocated_amount: '40000.00' }] })
     render(<DepositHistoryPage />)
@@ -90,7 +90,10 @@ describe('DepositHistoryPage', () => {
     expect(screen.getAllByText('Efectivo del cierre')).not.toHaveLength(0)
     expect(screen.getAllByText('Ventas totales')).not.toHaveLength(0)
     expect(screen.getAllByText('Ventas con tarjeta')).not.toHaveLength(0)
+    expect(screen.getAllByText('Otros')).not.toHaveLength(0)
     expect(screen.getByText('L 58,000.00')).toBeInTheDocument()
+    expect(screen.getByText('L 10,000.00')).toBeInTheDocument()
+    expect(screen.queryByText('Otros -')).not.toBeInTheDocument()
     expect(screen.getAllByText('L 18,000.00')[0]).not.toHaveClass('deposit-history-kpi-value--pending')
     expect(screen.getByTestId('deposit-history-layout')).toHaveAttribute('data-responsive-breakpoints', '375 768 1024 1440')
     const branch = screen.getByRole('button', { name: 'Ver cierres de NTE Sucursal Norte' })
