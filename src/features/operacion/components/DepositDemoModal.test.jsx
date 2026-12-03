@@ -837,6 +837,24 @@ describe('DepositDemoModal', () => {
     expect(screen.queryByText('L 63.00')).not.toBeInTheDocument()
   })
 
+  it('keeps backend-blocked zero-balance closures in the allocation step', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      closures: [capturedClosure({ id: 'opaque-overdue-closure', closure_date: '2026-12-01', outstanding_amount: '0.00', deposited_amount: '21000.00' })],
+      receipts: [{ id: 81, reference: '4232423', deposited_amount: '21000.00', allocated_amount: '0.00', unallocated_amount: '21000.00', deposited_on: '2026-12-02', allocations: [] }],
+      readiness: { ready_to_submit: false, blockers: [
+        { code: 'closure_resolution_missing', closure_entry_id: 'backend-closure-entry', closure_date: '2026-12-01' },
+        { code: 'receipt_unallocated_amount', reference: '4232423', unallocated_amount: '21000.00' },
+      ] },
+    }) })
+    renderModal()
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Paso activo: Resolver depósitos'))
+    expect(screen.getByText('Pendiente: el servidor requiere asignar un comprobante.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Aplicar depósito' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'martes 01 de diciembre de 2026 — pendiente L 0.00' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Revisar y enviar reporte' })).not.toBeInTheDocument()
+  })
+
   it('uses backend amounts in allocation confirmation while preserving cancellation and payload', async () => {
     const captured = report({
       closures: [capturedClosure({ outstanding_amount: '333.33', deposited_amount: '70.00' })],

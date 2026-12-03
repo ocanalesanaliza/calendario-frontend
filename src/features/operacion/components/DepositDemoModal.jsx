@@ -67,7 +67,15 @@ function closureOptionLabel(closure) {
     : formatSpanishDate(closure.closure_date)
 }
 
+function requiresBackendResolution(closure, blockers) {
+  return blockers.some((item) => item.code === 'closure_resolution_missing' && (
+    String(item.closure_entry_id) === String(closure.id)
+    || (item.closure_date && item.closure_date === closure.closure_date)
+  ))
+}
+
 function closurePreparation(closure, blockers, readinessValid) {
+  if (readinessValid && requiresBackendResolution(closure, blockers)) return { status: 'Pendiente: el servidor requiere asignar un comprobante.', resolved: false }
   if (hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) <= 0) return { status: 'Resuelto / Depósito conciliado.', resolved: true }
   if (hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) > 0) return { status: `Pendiente de depositar: ${formatReportedAmount(closure.outstanding_amount)}.`, resolved: false }
   if (!readinessValid) return { status: 'Preparación pendiente de actualizar.', resolved: false }
@@ -322,7 +330,9 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
   const requiresSubstituteReason = Boolean(overdue) && String(access?.submission_mode ?? '').startsWith('substitute')
   const trimmedSubstituteReason = substituteReason.trim()
   const substituteReasonReady = !requiresSubstituteReason || Boolean(trimmedSubstituteReason)
-  const isEligibleForDeposit = (closure) => closure.sales_captured && !closure.no_depositado_reason && !(hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) <= 0)
+  const isEligibleForDeposit = (closure) => closure.sales_captured && !closure.no_depositado_reason && (
+    requiresBackendResolution(closure, readinessBlockers) || !(hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) <= 0)
+  )
   const selectableCurrentClosures = (report?.closures ?? []).filter(isEligibleForDeposit)
   const eligibleClosures = [...selectableCurrentClosures, ...selectableHistoricalClosures]
   const totalPendingDepositInCents = eligibleClosures.reduce((total, closure) => total + amountInCents(closure.outstanding_amount), 0)
