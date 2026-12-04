@@ -13,16 +13,30 @@ function resultadoConAcceso(data, key) {
   return { ...resultado, acceso: data.acceso ?? resultado.acceso }
 }
 
+export function normalizarEstadoPreparacion(estadoPreparacion, data = {}) {
+  const origen = estadoPreparacion && typeof estadoPreparacion === 'object'
+    ? estadoPreparacion
+    : { estado: estadoPreparacion }
+  const estado = origen.estado || 'snapshot_existente'
+  const normalizado = { estado }
+  for (const clave of ['error_codigo', 'error_resumen']) {
+    if (origen[clave] ?? data[clave]) normalizado[clave] = origen[clave] ?? data[clave]
+  }
+  return normalizado
+}
+
 export async function getRendimientoDiario(params = {}) {
   const query = new URLSearchParams(params).toString()
   const res = await apiRequest(`/api/rendimiento/diario/${query ? `?${query}` : ''}`)
   const data = await res.json()
   if (!res.ok) throw new Error(parseDetail(data.detail) || 'Error al cargar rendimiento diario')
-  if (data.operacion_habilitada === false) return data
+  const estadoPreparacion = normalizarEstadoPreparacion(data.estado_preparacion, data)
+  if (data.operacion_habilitada === false) return { ...data, estado_preparacion: estadoPreparacion }
 
   const rendimiento = resultadoConAcceso(data, 'rendimiento')
-  if (!rendimiento || typeof rendimiento !== 'object' || !('operacion_habilitada' in data)) return rendimiento
-  return { ...rendimiento, operacion_habilitada: data.operacion_habilitada, motivo_no_disponible: data.motivo_no_disponible }
+  if (!rendimiento || typeof rendimiento !== 'object') return { estado_preparacion: estadoPreparacion, acceso: data.acceso }
+  if (!('operacion_habilitada' in data)) return { ...rendimiento, estado_preparacion: estadoPreparacion }
+  return { ...rendimiento, estado_preparacion: estadoPreparacion, operacion_habilitada: data.operacion_habilitada, motivo_no_disponible: data.motivo_no_disponible }
 }
 
 export async function getRendimientoMensual(params = {}) {

@@ -3,6 +3,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import DashboardPage from './DashboardPage'
 import { hoyLocal } from '../utils/statusDia'
+import { normalizarEstadoPreparacion } from '../services/dashboardService'
 
 const { apiRequest, useAuth } = vi.hoisted(() => ({ apiRequest: vi.fn(), useAuth: vi.fn() }))
 vi.mock('../../../services/apiClient', () => ({ apiRequest }))
@@ -274,6 +275,41 @@ describe('DashboardPage: Status del día', () => {
 
     await screen.findByText('GS Ana')
     expect(screen.queryByRole('button', { name: 'Ver rendimiento de GS Ana' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['pendiente_preparacion', 'Preparando el rendimiento del día.'],
+    ['error_preparacion', 'No se pudo preparar el rendimiento del día.'],
+  ])('muestra %s sin score ni navegación de detalle', async (estado, mensaje) => {
+    renderDashboard([dia({
+      detalle_rendimiento: { disponible: true, id_usuario: 12 },
+      resultado_dia: null,
+      estado_preparacion: { estado, error_resumen: 'Detalle técnico interno' },
+    })])
+
+    expect(await screen.findByText(mensaje)).toBeInTheDocument()
+    expect(screen.queryByText('0')).not.toBeInTheDocument()
+    expect(screen.queryByText('58')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ver rendimiento de GS Ana' })).not.toBeInTheDocument()
+  })
+
+  it('normaliza el estado de preparación del dashboard y conserva los estados existentes', () => {
+    expect(normalizarEstadoPreparacion({ estado: 'pendiente_preparacion', error_codigo: 'PENDING' }))
+      .toEqual({ estado: 'pendiente_preparacion', error_codigo: 'PENDING' })
+    expect(normalizarEstadoPreparacion()).toEqual({ estado: 'snapshot_existente' })
+  })
+
+  it('conserva sin tareas, operación no habilitada y snapshot existente', async () => {
+    renderDashboard([
+      dia({ id_usuario: 1, nombre_usuario: 'Sin tareas', resultado_dia: null, estado_preparacion: { estado: 'sin_tareas' } }),
+      dia({ id_usuario: 2, nombre_usuario: 'No habilitada', operacion_habilitada: false, motivo_no_disponible: 'operacion_dominical_no_habilitada', estado_preparacion: { estado: 'operacion_no_habilitada' } }),
+      dia({ id_usuario: 3, nombre_usuario: 'Snapshot', estado_preparacion: { estado: 'snapshot_existente' } }),
+    ])
+
+    expect(await screen.findByText('Sin tareas')).toBeInTheDocument()
+    expect(screen.getByText('Sin tareas programadas hoy')).toBeInTheDocument()
+    expect(screen.getByText('Operación dominical no habilitada')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ver rendimiento de Snapshot' })).toBeInTheDocument()
   })
 
   it('usa el texto propio de la pantalla cuando el administrador debe elegir área', async () => {

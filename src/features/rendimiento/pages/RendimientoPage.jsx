@@ -144,6 +144,10 @@ function VistaDiaria({ esGerente, idUsuario }) {
   const puedeGestionar = !soloLectura && acceso?.puede_registrar_tareas !== false
   const operacionDominicalNoHabilitada = data?.operacion_habilitada === false
     && data?.motivo_no_disponible === 'operacion_dominical_no_habilitada'
+  const estadoPreparacion = data?.estado_preparacion?.estado
+  const preparacionPendiente = estadoPreparacion === 'pendiente_preparacion'
+  const preparacionConError = estadoPreparacion === 'error_preparacion'
+  const sinTareas = estadoPreparacion === 'sin_tareas'
 
   async function handleReabrir(body) {
     await reabrirRendimientoDiario(body)
@@ -168,7 +172,7 @@ function VistaDiaria({ esGerente, idUsuario }) {
           aria-label="Fecha"
           onChange={(e) => setFecha(e.target.value)}
         />
-        {esGerente && data && puedeGestionar && !operacionDominicalNoHabilitada && (
+        {esGerente && data && puedeGestionar && !operacionDominicalNoHabilitada && !preparacionPendiente && !preparacionConError && (
           <div className="acciones-dia">
             {data.cerrado_en ? (
               <button
@@ -198,6 +202,12 @@ function VistaDiaria({ esGerente, idUsuario }) {
           <p>No tenés operación habilitada para este domingo.</p>
           <p>Para operar se requiere una cobertura de jornada completa programada o activa y que la sucursal esté abierta.</p>
         </div>
+      ) : preparacionPendiente ? (
+        <div className="empty-state">Preparando el rendimiento del día.</div>
+      ) : preparacionConError ? (
+        <div className="empty-state">No se pudo preparar el rendimiento del día.</div>
+      ) : sinTareas ? (
+        <div className="empty-state">Sin tareas programadas para esta fecha.</div>
       ) : !data ? (
         <div className="empty-state">Sin datos para esta fecha.</div>
       ) : (

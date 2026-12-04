@@ -113,6 +113,7 @@ function construirAriaBarra({ motivo, porcentaje, numeroVisible, cumplidas, prog
  */
 export function clasificarEstado(user = {}) {
   const resultado = user.resultado_dia ?? {}
+  const estadoPreparacion = user.estado_preparacion?.estado ?? 'snapshot_existente'
   const tipoDia = resultado.tipo_dia
   const programadas = aEntero(resultado.tareas_programadas)
   const cumplidas = aEntero(resultado.tareas_cumplidas)
@@ -125,7 +126,12 @@ export function clasificarEstado(user = {}) {
   let chip = null
   let motivo = 'normal'
 
-  if (esDiaEspecial(tipoDia)) {
+  if (estadoPreparacion === 'pendiente_preparacion' || estadoPreparacion === 'error_preparacion') {
+    motivo = estadoPreparacion
+  } else if (estadoPreparacion === 'sin_tareas') {
+    chip = CHIP.NO_APLICA
+    motivo = 'sin_tareas'
+  } else if (esDiaEspecial(tipoDia)) {
     chip = CHIP.DIA_ESPECIAL
     motivo = CHIP.DIA_ESPECIAL
   } else if (domingoNoHabilitado) {
@@ -143,6 +149,7 @@ export function clasificarEstado(user = {}) {
   }
 
   const numeroVisible = !ESTADOS_SIN_NUMERO.includes(estadoOperativo)
+    && !['pendiente_preparacion', 'error_preparacion'].includes(estadoPreparacion)
   const porcentaje = porcentajeDe(user)
 
   return {
@@ -324,6 +331,10 @@ export function textoPie(user = {}) {
   const horaApertura = normalizarHora(user.hora_apertura)
 
   switch (estado.motivo) {
+    case 'pendiente_preparacion':
+      return { izquierda: 'Preparando el rendimiento del día.', derecha: '—', tono: null }
+    case 'error_preparacion':
+      return { izquierda: 'No se pudo preparar el rendimiento del día.', derecha: '—', tono: 'alerta' }
     case CHIP.SIN_MARCAS:
       return {
         izquierda: horaApertura ? `Sin marcas desde apertura (${horaApertura})` : 'Sin marcas desde la apertura',

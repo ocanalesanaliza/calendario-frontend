@@ -360,7 +360,9 @@ function UserCard({ user, onVerRendimiento }) {
   const pie = textoPie(user)
   const excepcion = textoExcepcion(user)
   const idRendimiento = user.detalle_rendimiento?.id_usuario ?? user.id_usuario
-  const puedeVerRendimiento = user.detalle_rendimiento?.disponible === true
+  const preparacionIncompleta = ['pendiente_preparacion', 'error_preparacion'].includes(user.estado_preparacion?.estado)
+  const puedeVerRendimiento = !preparacionIncompleta
+    && user.detalle_rendimiento?.disponible === true
     && idRendimiento !== undefined
     && idRendimiento !== null
   const Card = puedeVerRendimiento ? 'button' : 'div'

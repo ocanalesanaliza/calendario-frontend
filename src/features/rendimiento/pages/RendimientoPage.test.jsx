@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import RendimientoPage from './RendimientoPage'
+import { normalizarEstadoPreparacion } from '../services/rendimientoService'
 
 const { apiRequest, useAuth } = vi.hoisted(() => ({ apiRequest: vi.fn(), useAuth: vi.fn() }))
 vi.mock('../../../services/apiClient', () => ({ apiRequest }))
@@ -156,6 +157,48 @@ describe('RendimientoPage: consulta por usuario', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('No hay tareas programadas para esta fecha.')
     expect(screen.queryByText('Sin datos para esta fecha.')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['pendiente_preparacion', 'Preparando el rendimiento del día.'],
+    ['error_preparacion', 'No se pudo preparar el rendimiento del día.'],
+  ])('maneja %s como respuesta 2xx sin score, tabla ni acciones', async (estado, mensaje) => {
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/api/usuarios/') return response({ results: [] })
+      if (path === `/api/rendimiento/diario/?id_usuario=12&fecha=${HOY}`) {
+        return response({ estado_preparacion: estado, error_resumen: 'Detalle técnico interno' })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+
+    renderPage()
+
+    expect(await screen.findByText(mensaje)).toBeInTheDocument()
+    expect(screen.queryByText('75%')).not.toBeInTheDocument()
+    expect(screen.queryByText('Detalle por tarea')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cerrar día' })).not.toBeInTheDocument()
+  })
+
+  it('muestra sin tareas cuando llega como respuesta 2xx', async () => {
+    apiRequest.mockImplementation(async (path) => {
+      if (path === '/api/usuarios/') return response({ results: [] })
+      if (path === `/api/rendimiento/diario/?id_usuario=12&fecha=${HOY}`) {
+        return response({ estado_preparacion: 'sin_tareas' })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    })
+
+    renderPage()
+
+    expect(await screen.findByText('Sin tareas programadas para esta fecha.')).toBeInTheDocument()
+    expect(screen.queryByText('75%')).not.toBeInTheDocument()
+    expect(screen.queryByText('Detalle por tarea')).not.toBeInTheDocument()
+  })
+
+  it('normaliza el estado de preparación diario desde la respuesta plana', () => {
+    expect(normalizarEstadoPreparacion('error_preparacion', { error_codigo: 'PREP_ERROR' }))
+      .toEqual({ estado: 'error_preparacion', error_codigo: 'PREP_ERROR' })
+    expect(normalizarEstadoPreparacion()).toEqual({ estado: 'snapshot_existente' })
   })
 
   it('actualiza el parámetro al seleccionar otro GS', async () => {
