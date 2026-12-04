@@ -554,11 +554,11 @@ describe('CalendarioAreaPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Deposit review/ }))
 
     expect(await screen.findByRole('dialog', { name: 'Revisión de depósitos' })).toHaveTextContent('BRANCH-007')
-    expect(screen.getByRole('dialog')).toHaveTextContent('2026-09-02')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Cierres del 1 sept 2026')
     expect(getDepositReviewWorklist).toHaveBeenCalledWith('occurrence-signed-opaque')
     expect(getDepositReviewWorklist).not.toHaveBeenCalledWith(117)
     expect(screen.queryByRole('button', { name: 'Completar' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Sin registro revisado para BRANCH-007' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Registrar decisión para BRANCH-007' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Conforme para BRANCH-007' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Con observación para BRANCH-007' })).toBeInTheDocument()
   })
@@ -602,10 +602,10 @@ describe('CalendarioAreaPage', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Deposit review/ }))
 
-    expect(await screen.findByText('Pendiente de envío')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'En espera de comprobante (1) · Cierres del 1 sept 2026' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Conforme para BRANCH-007' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Con observación para BRANCH-007' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Sin registro revisado para BRANCH-007' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Registrar decisión para BRANCH-007' })).not.toBeInTheDocument()
   })
 
   it('preserves the ordinary occurrence dialog for a non-deposit-review task', async () => {
@@ -652,7 +652,7 @@ describe('CalendarioAreaPage', () => {
     render(<CalendarioAreaPage />)
 
     fireEvent.click(await screen.findByRole('button', { name: /Deposit review/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Sin registro revisado para BRANCH-007' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar decisión para BRANCH-007' }))
     const comment = screen.getByLabelText(/Comentario/)
     fireEvent.click(screen.getByRole('button', { name: 'Guardar decisión' }))
     expect(await screen.findByText('El comentario es obligatorio para registrar que no hay un depósito revisado.')).toBeInTheDocument()

@@ -210,11 +210,11 @@ describe('DepositReviewWorklistModal', () => {
 
     expect(await screen.findByText('Depósito enviado')).toBeInTheDocument()
     expect(screen.queryByText('report_available')).not.toBeInTheDocument()
-    expect(screen.getByText('Pendiente de envío')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sin registro · requiere decisión (1) · Cierres del 2 nov 2026' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'En espera de comprobante (1) · Cierres del 2 nov 2026' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Conforme para SUC-002' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Con observación para SUC-002' })).not.toBeInTheDocument()
-    expect(screen.getByText('Sin registro')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sin registro revisado para SUC-003' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Registrar decisión para SUC-003' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Conforme para SUC-003' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Con observación para SUC-003' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Ver depósito para PSO-002' })).toBeInTheDocument()
@@ -225,6 +225,56 @@ describe('DepositReviewWorklistModal', () => {
 
     expect(await screen.findByRole('heading', { name: 'PSO - El Paraíso' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'SUC-002' })).toBeInTheDocument()
+  })
+
+  it('prioritizes pending decisions with a compact review summary and persistent finalization action', async () => {
+    renderModal()
+
+    expect(await screen.findByText('3 casos · 2 decisiones pendientes · 1 en espera de comprobante')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Con comprobante · requiere revisión (1) · Cierres del 2 nov 2026' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sin registro · requiere decisión (1) · Cierres del 2 nov 2026' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'En espera de comprobante (1) · Cierres del 2 nov 2026' })).toBeInTheDocument()
+    expect(screen.queryByText('Requiere revisión', { exact: true })).not.toBeInTheDocument()
+    expect(screen.queryByText('Decisión pendiente', { exact: true })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pendientes 3' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Finalizar revisión' })).toBeDisabled()
+  })
+
+  it('moves decided cases into a resolved section', async () => {
+    api.getDepositReviewWorklist.mockResolvedValue(worklist([{ ...reportAvailableCase, decision: 'conforme' }]))
+    renderModal()
+
+    expect(await screen.findByRole('heading', { name: 'Resueltos (1)' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: /Requieren decisión/ })).not.toBeInTheDocument()
+  })
+
+  it('hides technical dates and filters the worklist by status and classification', async () => {
+    api.getDepositReviewWorklist.mockResolvedValue(worklist([
+      reportAvailableCase,
+      { ...noRecordCase, decision: 'sin_registro_revisado' },
+    ]))
+    renderModal()
+
+    expect(await screen.findByRole('button', { name: 'Con comprobante 1' })).toBeInTheDocument()
+    expect(screen.queryByText('Contexto de revisión')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'PSO - El Paraíso' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'SUC-003' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Resueltos 1' }))
+    expect(await screen.findByRole('heading', { name: 'SUC-003' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'PSO - El Paraíso' })).not.toBeInTheDocument()
+  })
+
+  it('distinguishes cases awaiting the GS deadline from cases that require a GA decision', async () => {
+    api.getDepositReviewWorklist.mockResolvedValue(worklist([pendingCase]))
+    renderModal()
+
+    expect(await screen.findByText('1 caso · 1 en espera de comprobante')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'En espera de comprobante (1) · Cierres del 2 nov 2026' })).toBeInTheDocument()
+    expect(screen.queryByText('El GA podrá decidir estos casos mañana si no se registra un comprobante.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Finalizar revisión' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Registrar decisión para SUC-002' })).not.toBeInTheDocument()
   })
 
   it('renders the branch hierarchy, five localized summary amounts, and applicable receipts read-only', async () => {
@@ -391,12 +441,14 @@ describe('DepositReviewWorklistModal', () => {
       { ...noRecordCase, decision: 'sin_registro_revisado' },
     ]) })
     renderModal()
-    fireEvent.click(await screen.findByRole('button', { name: 'Sin registro revisado para SUC-003' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar decisión para SUC-003' }))
     fireEvent.change(await screen.findByLabelText('Comentario *'), { target: { value: 'No hubo depósito registrado.' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar decisión' }))
 
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sin registro revisado' })).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Resueltos 1' }))
     expect(await screen.findByText('Sin registro revisado')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Sin registro revisado para SUC-003' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Registrar decisión para SUC-003' })).not.toBeInTheDocument()
   })
 
   it('presents persisted decisions in Spanish without further actions', async () => {
@@ -432,7 +484,7 @@ describe('DepositReviewWorklistModal', () => {
     renderModal()
     const finalize = await screen.findByRole('button', { name: 'Finalizar revisión' })
     expect(finalize).toBeDisabled()
-    expect(document.getElementById(finalize.getAttribute('aria-describedby'))).toHaveTextContent('Aún hay casos sin una decisión final.')
+    expect(document.getElementById(finalize.getAttribute('aria-describedby'))).toHaveTextContent('0/3 resueltos · 1 por revisar · 1 en espera')
   })
 
   it('does not expose GA finalization to GO and safely handles finalization errors', async () => {
