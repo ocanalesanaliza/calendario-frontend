@@ -144,7 +144,7 @@ function VistaDiaria({ esGerente, idUsuario }) {
   const puedeGestionar = !soloLectura && acceso?.puede_registrar_tareas !== false
   const operacionDominicalNoHabilitada = data?.operacion_habilitada === false
     && data?.motivo_no_disponible === 'operacion_dominical_no_habilitada'
-  const estadoPreparacion = data?.estado_preparacion?.estado
+  const estadoPreparacion = data?.estado_preparacion
   const preparacionPendiente = estadoPreparacion === 'pendiente_preparacion'
   const preparacionConError = estadoPreparacion === 'error_preparacion'
   const sinTareas = estadoPreparacion === 'sin_tareas'

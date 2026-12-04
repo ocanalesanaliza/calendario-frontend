@@ -195,10 +195,10 @@ describe('RendimientoPage: consulta por usuario', () => {
     expect(screen.queryByText('Detalle por tarea')).not.toBeInTheDocument()
   })
 
-  it('normaliza el estado de preparación diario desde la respuesta plana', () => {
+  it('conserva el estado de preparación diario como string', () => {
     expect(normalizarEstadoPreparacion('error_preparacion', { error_codigo: 'PREP_ERROR' }))
-      .toEqual({ estado: 'error_preparacion', error_codigo: 'PREP_ERROR' })
-    expect(normalizarEstadoPreparacion()).toEqual({ estado: 'snapshot_existente' })
+      .toBe('error_preparacion')
+    expect(normalizarEstadoPreparacion()).toBe('snapshot_existente')
   })
 
   it('actualiza el parámetro al seleccionar otro GS', async () => {
