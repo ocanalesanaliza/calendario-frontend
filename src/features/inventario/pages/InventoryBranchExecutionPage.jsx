@@ -87,8 +87,8 @@ function GridEditCell({ id, field, value, api, onValueChange, row, type, disable
   />
 }
 
-function branchName(task, rows) {
-  return task?.sucursal?.nombre ?? task?.sucursal_nombre ?? rows[0]?.branch ?? 'Sucursal asignada'
+function branchName(task) {
+  return task?.sucursal?.nombre ?? task?.sucursal_nombre ?? 'Sucursal asignada'
 }
 
 export default function InventoryBranchExecutionPage() {
@@ -269,6 +269,7 @@ export default function InventoryBranchExecutionPage() {
         <div>
           <h2 id="inventory-branch-file-title">1. Archivo de inventario</h2>
           <p>Selecciona el archivo XLSX para que el servidor valide y prepare la vista previa.</p>
+          <p>También puedes usar el formato reducido: Codigo Producto, Producto, Costo, Punto Reorden, Existencia, Existencia Fisica y Fecha de vencimiento, en ese orden. Se acepta Punto de Reorden como alternativa.</p>
         </div>
         <input ref={fileInputRef} id="inventory-branch-file" className="inventory-branch-file-input" aria-label="Archivo XLSX" type="file" accept={XLSX} disabled={sending || previewing} onChange={handleFileChange} />
         {file ? <div className="inventory-branch-selected-file">
@@ -286,7 +287,7 @@ export default function InventoryBranchExecutionPage() {
 
       {total > 0 && <>
         <section className="inventory-branch-summary" aria-label="Contexto y avance del conteo">
-          <div className="inventory-branch-context"><span className="inventory-branch-context-icon" aria-hidden="true"><Icono nombre="edificio" /></span><div><span>Sucursal</span><strong>{branchName(task, rows)}</strong></div></div>
+          <div className="inventory-branch-context"><span className="inventory-branch-context-icon" aria-hidden="true"><Icono nombre="edificio" /></span><div><span>Sucursal</span><strong>{branchName(task)}</strong></div></div>
           <div className="inventory-branch-progress"><div><span>Productos contados</span><strong>{counted} de {total}</strong></div><div className="inventory-branch-progress-track" role="progressbar" aria-label={`${counted} de ${total} productos contados`} aria-valuemin={0} aria-valuemax={total} aria-valuenow={counted}><span style={{ width: `${progress}%` }} /></div></div>
         </section>
 
