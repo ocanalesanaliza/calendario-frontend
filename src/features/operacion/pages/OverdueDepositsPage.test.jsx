@@ -47,6 +47,18 @@ describe('OverdueDepositsPage', () => {
     expect(screen.getAllByRole('button', { name: 'Preparar depósito vencido de Sucursal Boulevard Morazán' })).toHaveLength(2)
   })
 
+  it('retains operational obligations when the response contains GS alert visibility', async () => {
+    service.getDepositCompliance.mockResolvedValue({ branches: [{ name: 'North', obligations: [
+      { id: 'a', execution_date: '2026-12-08', is_submitted: false, can_prepare_substitute: true, substitute_eligibility: 'special_situation_applicable', show_in_gs_overdue_alert: false },
+      { id: 'b', execution_date: '2026-12-07', is_submitted: false, can_prepare_substitute: false, substitute_eligibility: 'not_applicable', show_in_gs_overdue_alert: true },
+    ] }] })
+    render(<OverdueDepositsPage />)
+
+    expect(await screen.findByText('Depósito del 8 de diciembre de 2026')).toBeInTheDocument()
+    expect(screen.getByText('Depósito del 7 de diciembre de 2026')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Preparar depósito vencido de North' })).toBeInTheDocument()
+  })
+
   it('uses the standard Analiza page shell and retains the empty operational state', async () => {
     service.getDepositCompliance.mockResolvedValue({ branches: [] })
     render(<OverdueDepositsPage />)

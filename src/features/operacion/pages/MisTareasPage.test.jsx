@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import MisTareasPage from './MisTareasPage'
@@ -44,8 +44,79 @@ function renderProtectedMisTareasRoutes(entries = ['/mis-tareas'], initialIndex)
 describe('MisTareasPage deposit demonstrations', () => {
   beforeEach(() => { perfil = { type: 'gerente_sucursal', can_access_my_tasks: true, sucursal: { nombre: 'Sucursal Norte' } }; getMisTareas.mockReset().mockResolvedValue(taskResponse); getTrabajosCampo.mockReset().mockResolvedValue({ results: [] }); registrarTarea.mockReset(); registrarTareasLote.mockReset(); aceptarTrabajoCampo.mockReset(); rechazarTrabajoCampo.mockReset(); getRevisionGuardia.mockReset(); guardarRevisionGuardia.mockReset(); openDepositReport.mockReset().mockResolvedValue({ report: { id: 'opaque-report-id', state: 'draft', optimistic_version: 1, occurrence: { execution_date: '2026-09-05', scheduled_shift: 'manana', branch_code: 'NORTE' }, closures: [], receipts: [], submission: null } }); getDepositCompliance.mockReset().mockResolvedValue({ branches: [] }); openOverdueDepositReport.mockReset(); submitDepositReport.mockReset(); revokeMyTasksAccess.mockReset() })
 
+  it('shows only uncovered obligations in the GS alert', async () => {
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [
+      { id: 'covered', execution_date: '2026-12-08', is_submitted: false, show_in_gs_overdue_alert: false },
+      { id: 'uncovered', execution_date: '2026-12-07', is_submitted: false, show_in_gs_overdue_alert: true },
+      { id: 'submitted', execution_date: '2026-12-06', is_submitted: true, show_in_gs_overdue_alert: true },
+    ] }] })
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalle' }))
+    expect(screen.getByText(/7 de diciembre de 2026/)).toBeInTheDocument()
+    expect(screen.queryByText(/8 de diciembre de 2026/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/6 de diciembre de 2026/)).not.toBeInTheDocument()
+    expect(screen.getByText(/1 depósito vencido/)).toBeInTheDocument()
+  })
+
+  it('reports an unavailable verification when the signal is missing and retries', async () => {
+    getDepositCompliance.mockResolvedValueOnce({ branches: [{ obligations: [{ id: 'pending', is_submitted: false }] }] })
+      .mockResolvedValueOnce({ branches: [] })
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    expect(await screen.findByText('No se pudo verificar los depósitos vencidos')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    await waitFor(() => expect(getDepositCompliance).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByText('No se pudo verificar los depósitos vencidos')).not.toBeInTheDocument())
+  })
+
+  it('does not show a count when the signal is invalid or the request fails', async () => {
+    getDepositCompliance.mockResolvedValueOnce({ branches: [{ obligations: [
+      { id: 'pending', is_submitted: false, show_in_gs_overdue_alert: null },
+    ] }] }).mockRejectedValueOnce(new Error('unavailable'))
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    expect(await screen.findByText('No se pudo verificar los depósitos vencidos')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Depósitos vencidos' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByText('No se pudo verificar los depósitos vencidos')).toBeInTheDocument()
+  })
+
+  it('refreshes on focus and ignores an older response', async () => {
+    let resolveOlder
+    getDepositCompliance.mockReturnValueOnce(new Promise((resolve) => { resolveOlder = resolve }))
+      .mockResolvedValueOnce({ branches: [] })
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    await waitFor(() => expect(getDepositCompliance).toHaveBeenCalledTimes(1))
+    fireEvent.focus(window)
+    await waitFor(() => expect(getDepositCompliance).toHaveBeenCalledTimes(2))
+    await act(async () => resolveOlder({ branches: [{ name: 'Old', obligations: [
+      { id: 'old', is_submitted: false, show_in_gs_overdue_alert: true },
+    ] }] }))
+    expect(screen.queryByRole('heading', { name: 'Depósitos vencidos' })).not.toBeInTheDocument()
+  })
+
+  it('treats an unresolved profile as unavailable', async () => {
+    perfil = null
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    expect(await screen.findByText('No se pudo verificar los depósitos vencidos')).toBeInTheDocument()
+  })
+
+  it('does not open an outdated report after a focus refresh hides its obligation', async () => {
+    let resolveBridge
+    const obligation = { id: 'pending', execution_date: '2026-12-08', is_submitted: false }
+    getDepositCompliance
+      .mockResolvedValueOnce({ branches: [{ name: 'Sucursal Norte', obligations: [{ ...obligation, show_in_gs_overdue_alert: true }] }] })
+      .mockResolvedValueOnce({ branches: [{ name: 'Sucursal Norte', obligations: [{ ...obligation, show_in_gs_overdue_alert: false }] }] })
+    openOverdueDepositReport.mockReturnValueOnce(new Promise((resolve) => { resolveBridge = resolve }))
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalle' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' }))
+    fireEvent.focus(window)
+    await waitFor(() => expect(getDepositCompliance).toHaveBeenCalledTimes(2))
+    await act(async () => resolveBridge({ report: { id: 'old', state: 'draft' }, access: {} }))
+    expect(screen.queryByRole('dialog', { name: 'Registrar depósito vencido' })).not.toBeInTheDocument()
+  })
+
   it('maps pending compliance objects to the opaque bridge and opens the returned late GS report', async () => {
-    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false }] }] })
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false, show_in_gs_overdue_alert: true }] }] })
     openOverdueDepositReport.mockResolvedValue({ report: { id: 'opaque-overdue-report', state: 'draft', optimistic_version: 1, closures: [{ id: 'closure-1', closure_date: '2026-09-04', sales_captured: true }], receipts: [], readiness: { ready_to_submit: true, blockers: [] } }, access: { can_read_draft: false, can_prepare_draft: true, can_submit: true, submission_mode: 'late_gs' } })
 
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
@@ -64,7 +135,7 @@ describe('MisTareasPage deposit demonstrations', () => {
   })
 
   it('keeps the V1 overdue deposit detail collapsed until it is expanded', async () => {
-    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false }] }] })
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false, show_in_gs_overdue_alert: true }] }] })
 
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
 
@@ -79,7 +150,7 @@ describe('MisTareasPage deposit demonstrations', () => {
   })
 
   it('keeps the V2 overdue deposit detail collapsed until it is expanded', async () => {
-    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false }] }] })
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false, show_in_gs_overdue_alert: true }] }] })
 
     render(<MemoryRouter><MisTareasV2Page /></MemoryRouter>)
 
@@ -95,7 +166,7 @@ describe('MisTareasPage deposit demonstrations', () => {
   })
 
   it('submits a late GS regularization without a substitute reason', async () => {
-    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false }] }] })
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false, show_in_gs_overdue_alert: true }] }] })
     openOverdueDepositReport.mockResolvedValue({ report: { id: 'opaque-overdue-report', state: 'draft', optimistic_version: 1, closures: [{ id: 'closure-1', closure_date: '2026-09-04', sales_captured: true }], receipts: [], readiness: { ready_to_submit: true, blockers: [] } }, access: { can_read_draft: true, can_prepare_draft: true, can_submit: true, submission_mode: 'late_gs' } })
     submitDepositReport.mockResolvedValue({ report: { id: 'opaque-overdue-report', state: 'submitted' } })
 
@@ -120,7 +191,7 @@ describe('MisTareasPage deposit demonstrations', () => {
   })
 
   it('shows a retryable bridge error', async () => {
-    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false }] }] })
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [{ id: 'opaque-overdue-obligation', execution_date: '2026-09-04', is_submitted: false, show_in_gs_overdue_alert: true }] }] })
     openOverdueDepositReport.mockRejectedValueOnce(new Error('No fue posible preparar el reporte vencido.')).mockResolvedValueOnce({ report: { id: 'opaque-overdue-report', state: 'draft', optimistic_version: 1, closures: [], receipts: [] }, access: { can_read_draft: true, can_prepare_draft: true, can_submit: true, submission_mode: 'late_gs' } })
 
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)

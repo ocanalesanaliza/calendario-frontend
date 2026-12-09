@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { getMisTareas, registrarTarea, registrarTareasLote } from '../services/operacionService'
 import { getTrabajosCampo, aceptarTrabajoCampo, rechazarTrabajoCampo } from '../../trabajosCampo/services/trabajosCampoService'
@@ -117,6 +117,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
   const [depositTask, setDepositTask] = useState(null)
   const [overdueDeposit, setOverdueDeposit] = useState(null)
   const [overdueObligations, setOverdueObligations] = useState([])
+  const [overdueVerification, setOverdueVerification] = useState('loading')
   const [overdueOpen, setOverdueOpen] = useState(false)
   const [overdueDepositError, setOverdueDepositError] = useState(null)
   const [openingOverdueObligationId, setOpeningOverdueObligationId] = useState(null)
@@ -128,6 +129,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
   const viewVersion = useRef(0)
   const tareasRequestVersion = useRef(0)
   const trabajosCampoRequestVersion = useRef(0)
+  const overdueRequestVersion = useRef(0)
 
   const { perfil, revokeMyTasksAccess } = useAuth()
   const location = useLocation()
@@ -143,6 +145,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
       isMountedRef.current = false
       tareasRequestVersion.current += 1
       trabajosCampoRequestVersion.current += 1
+      overdueRequestVersion.current += 1
     }
   }, [])
 
@@ -151,36 +154,63 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
     fechaRef.current = fecha
   }, [fecha, perfil])
 
-  useEffect(() => {
-    let cancelled = false
-    void Promise.resolve().then(async () => {
-      try {
-        const response = await getDepositCompliance()
-        if (cancelled) return
-        setOverdueObligations((response?.branches ?? []).flatMap((branch) =>
-          (branch.obligations ?? [])
-            .filter((obligation) => obligation.is_submitted !== true)
-            .map((obligation) => ({
-              obligationId: obligation.id,
-              branchName: branch.name ?? 'Sucursal asignada',
-              executionDate: obligation.execution_date ?? '',
-            })),
-        ))
-      } catch {
-        if (!cancelled) setOverdueObligations([])
+  const refreshOverdueDeposits = useCallback(async () => {
+    const version = ++overdueRequestVersion.current
+    const current = () => isMountedRef.current && version === overdueRequestVersion.current
+    setOverdueVerification('loading')
+    try {
+      const response = await getDepositCompliance()
+      if (!perfil?.type) throw new Error('Profile unavailable')
+      if (!Array.isArray(response?.branches)) throw new Error('Invalid compliance response')
+      const obligations = response.branches.flatMap((branch) => {
+        if (!Array.isArray(branch.obligations)) throw new Error('Invalid obligations')
+        return branch.obligations.filter((obligation) => obligation.is_submitted !== true).filter((obligation) => {
+          if (perfil?.type !== 'gerente_sucursal') return true
+          if (typeof obligation.show_in_gs_overdue_alert !== 'boolean') throw new Error('Alert unavailable')
+          return obligation.show_in_gs_overdue_alert
+        }).map((obligation) => ({
+          obligationId: obligation.id,
+          branchName: branch.name ?? 'Sucursal asignada',
+          executionDate: obligation.execution_date ?? '',
+        }))
+      })
+      if (current()) {
+        setOverdueObligations(obligations)
+        setOverdueDeposit((open) => open && !obligations.some((item) => item.obligationId === open.obligationId) ? null : open)
+        setOverdueVerification('ready')
       }
-    })
-    return () => { cancelled = true }
+    } catch {
+      if (current()) {
+        setOverdueObligations([])
+        setOverdueVerification('error')
+      }
+    }
   }, [perfil])
 
+  useEffect(() => {
+    void refreshOverdueDeposits()
+    const onVisible = () => { if (document.visibilityState === 'visible') void refreshOverdueDeposits() }
+    const onFocus = () => { void refreshOverdueDeposits() }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      overdueRequestVersion.current += 1
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [refreshOverdueDeposits])
+
   async function openOverdueRegularization(item) {
+    const version = overdueRequestVersion.current
     setOpeningOverdueObligationId(item.obligationId)
     setOverdueDepositError(null)
     try {
       const bridge = await openOverdueDepositReport(item.obligationId)
-      setOverdueDeposit({ ...item, ...bridge })
+      if (isMountedRef.current && version === overdueRequestVersion.current) setOverdueDeposit({ ...item, ...bridge })
     } catch (error) {
-      setOverdueDepositError({ item, message: error?.message || 'No fue posible preparar el reporte vencido.' })
+      if (isMountedRef.current && version === overdueRequestVersion.current) {
+        setOverdueDepositError({ item, message: error?.message || 'No fue posible preparar el reporte vencido.' })
+      }
     } finally {
       setOpeningOverdueObligationId(null)
     }
@@ -701,7 +731,11 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
         </div>
       )}
 
-      {overdueObligations.length > 0 && (
+      {overdueVerification === 'error' && <p role="alert">
+        No se pudo verificar los depósitos vencidos{' '}
+        <button type="button" onClick={() => void refreshOverdueDeposits()}>Reintentar</button>
+      </p>}
+      {overdueVerification === 'ready' && overdueObligations.length > 0 && (
         <section className="overdue-deposit-obligations" aria-labelledby="overdue-deposit-title">
           <div>
             <h2 id="overdue-deposit-title">Depósitos vencidos</h2>
@@ -879,13 +913,7 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
       )}
       </EstadoCarga>
       {depositTask && <DepositDemoModal tarea={depositTask} fecha={data?.meta?.fecha_consultada} sucursal={perfil?.sucursal?.nombre || 'Sucursal asignada'} onClose={() => setDepositTask(null)} />}
-       {overdueDeposit && <DepositDemoModal tarea={{ tarea: { nombre: `Depósito vencido de ${overdueDeposit.branchName}` } }} fecha={data?.meta?.fecha_consultada} overdue={{ obligationId: overdueDeposit.obligationId, report: overdueDeposit.report, access: overdueDeposit.access }} onClose={() => setOverdueDeposit(null)} onSubmitted={() => {
-         void getDepositCompliance().then((response) => setOverdueObligations((response?.branches ?? []).flatMap((branch) =>
-           (branch.obligations ?? []).filter((obligation) => obligation.is_submitted !== true).map((obligation) => ({
-             obligationId: obligation.id, branchName: branch.name ?? 'Sucursal asignada', executionDate: obligation.execution_date ?? '',
-           })),
-         ))).catch(() => setOverdueObligations([]))
-       }} />}
+       {overdueDeposit && <DepositDemoModal tarea={{ tarea: { nombre: `Depósito vencido de ${overdueDeposit.branchName}` } }} fecha={data?.meta?.fecha_consultada} overdue={{ obligationId: overdueDeposit.obligationId, report: overdueDeposit.report, access: overdueDeposit.access }} onClose={() => setOverdueDeposit(null)} onSubmitted={() => { void refreshOverdueDeposits() }} />}
       {revisionGuardiaTask && (
         <RevisionGuardiaModal
           tarea={revisionGuardiaTask}
