@@ -4,6 +4,7 @@ import { DepositDemoModal } from './DepositDemoModal'
 
 const api = vi.hoisted(() => ({
   openDepositReport: vi.fn(), getDepositReport: vi.fn(), openOverdueDepositReport: vi.fn(), captureDepositClosure: vi.fn(), addDepositReceipt: vi.fn(), allocateDepositReceipt: vi.fn(), declareNoDepositado: vi.fn(), submitDepositReport: vi.fn(),
+  openSystemsDepositReport: vi.fn(), captureSystemsDepositClosure: vi.fn(), addSystemsDepositReceipt: vi.fn(), allocateSystemsDepositReceipt: vi.fn(), declareSystemsNoDepositado: vi.fn(), submitSystemsDepositReport: vi.fn(),
 }))
 
 vi.mock('../services/depositService', () => api)
@@ -54,6 +55,19 @@ describe('DepositDemoModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar captura' }))
     await waitFor(() => expect(api.captureDepositClosure).toHaveBeenCalledWith('opaque-report-id', 71, expect.objectContaining({ total_sales: '100.00', cash_sales: '70.00', card_sales: '30.00', expected_version: 1 })))
     expect(await screen.findByText(/Ventas capturadas · Total: L/)).toBeInTheDocument()
+  })
+
+  it('uses the Systems capture endpoint instead of the GS endpoint', async () => {
+    api.captureSystemsDepositClosure.mockResolvedValue({ report: report({ optimistic_version: 2, closures: [capturedClosure()] }) })
+    render(<DepositDemoModal systems={{ branchId: 7, report: report() }} onClose={vi.fn()} />)
+    await screen.findByText('Cierre del domingo 01 de noviembre de 2026')
+    fireEvent.change(screen.getByLabelText('Ventas totales *'), { target: { value: '100.00' } })
+    fireEvent.change(screen.getByLabelText('Ventas en efectivo *'), { target: { value: '70.00' } })
+    fireEvent.change(screen.getByLabelText('Ventas con tarjeta *'), { target: { value: '30.00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Capturar ventas' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar captura' }))
+    await waitFor(() => expect(api.captureSystemsDepositClosure).toHaveBeenCalledWith('opaque-report-id', 71, expect.objectContaining({ expected_version: 1 })))
+    expect(api.captureDepositClosure).not.toHaveBeenCalled()
   })
 
   it('uses the bridge report and preserves its opaque closure identity during an overdue capture', async () => {
@@ -305,6 +319,72 @@ describe('DepositDemoModal', () => {
     expect(screen.queryByRole('button', { name: 'Declarar no depositado' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Registrar depósito' }))
     expect(screen.getByLabelText('Monto depositado *')).toHaveAttribute('max', '1500.00')
+  })
+
+  it('declares a zero-cash closure even though its outstanding amount is zero', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      readiness: { ready_to_submit: false, blockers: [{ code: 'closure_resolution_missing', closure_entry_id: 71, closure_date: '2026-11-01' }] },
+      closures: [capturedClosure({ total_sales: '8000.00', cash_sales: '0.00', card_sales: '8000.00', deposited_amount: '0.00', outstanding_amount: '0.00' })],
+    }) })
+    api.declareNoDepositado.mockResolvedValue({ report: report({ optimistic_version: 2, closures: [capturedClosure({ no_depositado_reason: 'Sin ventas en efectivo' })], readiness: { ready_to_submit: true, blockers: [] } }) })
+    renderModal()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Declarar no depositado' }))
+    fireEvent.change(screen.getByLabelText('Motivo de no depositado *'), { target: { value: 'Sin ventas en efectivo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar declaración' }))
+
+    await waitFor(() => expect(api.declareNoDepositado).toHaveBeenCalledTimes(1))
+    expect(api.declareNoDepositado).toHaveBeenCalledWith('opaque-report-id', 71, expect.objectContaining({
+      reason: 'Sin ventas en efectivo', expected_version: 1, idempotency_key: expect.any(String),
+    }))
+  })
+
+  it('keeps the no-deposit action for a zero-cash closure when another receipt exists', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      readiness: { ready_to_submit: false, blockers: [
+        { code: 'closure_resolution_missing', closure_entry_id: 71, closure_date: '2026-11-01' },
+        { code: 'closure_resolution_missing', closure_entry_id: 72, closure_date: '2026-11-02' },
+      ] },
+      closures: [
+        capturedClosure({ total_sales: '0.00', cash_sales: '0.00', card_sales: '0.00', deposited_amount: '0.00', outstanding_amount: '0.00' }),
+        capturedClosure({ id: 72, closure_date: '2026-11-02', total_sales: '200.00', cash_sales: '100.00', card_sales: '100.00', deposited_amount: '0.00', outstanding_amount: '100.00' }),
+      ],
+      receipts: [{ id: 81, reference: 'PARTIAL-1', deposited_amount: '50.00', allocated_amount: '0.00', unallocated_amount: '50.00', deposited_on: '2026-11-25', allocations: [] }],
+    }) })
+    renderModal()
+
+    const declarations = await screen.findAllByRole('button', { name: 'Declarar no depositado' })
+    expect(declarations).toHaveLength(1)
+    fireEvent.click(declarations[0])
+    fireEvent.change(screen.getByLabelText('Motivo de no depositado *'), { target: { value: 'Cierre sin ventas' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar declaración' }))
+
+    await waitFor(() => expect(api.declareNoDepositado).toHaveBeenCalledTimes(1))
+    expect(api.declareNoDepositado).toHaveBeenCalledWith('opaque-report-id', 71, expect.objectContaining({ reason: 'Cierre sin ventas' }))
+  })
+
+  it('shows the resolved zero-sales status without deposit actions for a zero-cash closure', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      readiness: { ready_to_submit: true, blockers: [] },
+      closures: [capturedClosure({ total_sales: '0.00', cash_sales: '0.00', card_sales: '0.00', deposited_amount: '0.00', outstanding_amount: '0.00' })],
+    }) })
+    renderModal()
+
+    expect(await screen.findByText('Sin ventas del día.')).toBeInTheDocument()
+    expect(screen.queryByText('Declarar no depositado')).not.toBeInTheDocument()
+    expect(screen.queryByText('Aplicar depósito')).not.toBeInTheDocument()
+  })
+
+  it('shows the resolved no-cash-to-deposit status for a card-only closure', async () => {
+    api.openDepositReport.mockResolvedValue({ report: report({
+      readiness: { ready_to_submit: true, blockers: [] },
+      closures: [capturedClosure({ total_sales: '8000.00', cash_sales: '0.00', card_sales: '8000.00', deposited_amount: '0.00', outstanding_amount: '0.00' })],
+    }) })
+    renderModal()
+
+    expect(await screen.findByText('Sin efectivo por depositar.')).toBeInTheDocument()
+    expect(screen.queryByText('Declarar no depositado')).not.toBeInTheDocument()
+    expect(screen.queryByText('Aplicar depósito')).not.toBeInTheDocument()
   })
 
   it('sends a per-closure discrepancy explanation without applying it to another closure', async () => {
@@ -632,6 +712,17 @@ describe('DepositDemoModal', () => {
     await waitFor(() => expect(api.submitDepositReport).toHaveBeenCalledWith('opaque-report-id', expect.objectContaining({ expected_version: 1 })))
     expect(await screen.findByText(/no está habilitado actualmente/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Revisar y enviar reporte' })).toBeInTheDocument()
+  })
+
+  it('explains why a saved draft cannot be sent while its holder covers another branch', async () => {
+    const ready = report({ closures: [capturedClosure({ no_depositado_reason: 'Banco cerrado' })], readiness: { ready_to_submit: true, blockers: [] } })
+    api.openDepositReport.mockResolvedValue({ report: ready })
+    api.getDepositReport.mockResolvedValue({ report: ready })
+    api.submitDepositReport.mockRejectedValue(backendError({ status: 409, detail: 'holder_covering_another_branch' }))
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Revisar y enviar reporte' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Enviar reporte completo' }))
+    expect(await screen.findByText('El titular está cubriendo otra sucursal. El borrador se conserva y no se envió.')).toBeInTheDocument()
   })
 
   it('translates the uncaptured-closure backend detail to the approved Spanish message', async () => {

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Aviso, EstadoCarga, Field, FormSection, Modal } from '../../tuvet/components/TuvetUi'
 import '../../tuvet/tuvet.css'
-import { addDepositReceipt, allocateDepositReceipt, captureDepositClosure, declareNoDepositado, getDepositReport, openDepositReport, openOverdueDepositReport, submitDepositReport } from '../services/depositService'
+import { addDepositReceipt, allocateDepositReceipt, captureDepositClosure, declareNoDepositado, getDepositReport, openDepositReport, openOverdueDepositReport, submitDepositReport, openSystemsDepositReport, captureSystemsDepositClosure, addSystemsDepositReceipt, allocateSystemsDepositReceipt, declareSystemsNoDepositado, submitSystemsDepositReport } from '../services/depositService'
 import './DepositDemo.css'
 import './DepositDemoModal.css'
 
@@ -30,6 +30,12 @@ function formatSpanishDate(value) {
 }
 function messageFor(error) {
   if (error?.detail === 'deposit_api_disabled') return 'El registro de depósitos no está habilitado actualmente. No se realizó ningún cambio.'
+  if (error?.detail === 'holder_covering_another_branch') return 'El titular está cubriendo otra sucursal. El borrador se conserva y no se envió.'
+  if (error?.detail === 'deposit_cutoff_reached') return 'El depósito solo puede enviarse antes de las 21:00. El borrador se conserva.'
+  if (error?.detail === 'deposit_performance_unavailable') return 'El rendimiento del gerente aún no está disponible. El borrador se conserva y no se envió.'
+  if (error?.detail === 'deposit_performance_closed') return 'El rendimiento del gerente ya está cerrado. El borrador se conserva y no se envió.'
+  if (error?.detail === 'deposit_attribution_ambiguous') return 'No se pudo determinar con seguridad el gerente responsable. El borrador se conserva.'
+  if (error?.detail === 'systems_deposit_not_available') return 'Esta situación todavía no admite preparación desde Systems. No se realizó ningún cambio.'
   if (error?.status === 409) return 'El reporte cambió o ya no admite esta acción. Actualizamos la información para que puedas continuar.'
   const detail = String(error?.detail ?? '').toLowerCase()
   if (detail.includes('all presented closures require captured sales')) return 'Captura las ventas de todos los cierres presentados antes de declarar un cierre como no depositado o asignar comprobantes.'
@@ -76,6 +82,11 @@ function requiresBackendResolution(closure, blockers) {
 
 function closurePreparation(closure, blockers, readinessValid) {
   if (readinessValid && requiresBackendResolution(closure, blockers)) return { status: 'Pendiente: el servidor requiere asignar un comprobante.', resolved: false }
+  if (Number(closure.cash_sales) === 0 && Number(closure.outstanding_amount) <= 0) {
+    return Number(closure.total_sales) === 0
+      ? { status: 'Sin ventas del día.', resolved: true }
+      : { status: 'Sin efectivo por depositar.', resolved: true }
+  }
   if (hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) <= 0) return { status: 'Resuelto / Depósito conciliado.', resolved: true }
   if (hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) > 0) return { status: `Pendiente de depositar: ${formatReportedAmount(closure.outstanding_amount)}.`, resolved: false }
   if (!readinessValid) return { status: 'Preparación pendiente de actualizar.', resolved: false }
@@ -102,10 +113,10 @@ function ConfirmationModal({ title, children, confirmLabel, onConfirm, onCancel,
   </Modal>
 }
 
-export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubmitted }) {
-  const [report, setReport] = useState(overdue?.report ?? null)
+export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null, onClose, onSubmitted }) {
+  const [report, setReport] = useState(systems?.report ?? overdue?.report ?? null)
   const [access, setAccess] = useState(overdue?.access ?? null)
-  const [loading, setLoading] = useState(!overdue?.report)
+  const [loading, setLoading] = useState(!(systems?.report ?? overdue?.report))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState('')
   const [sales, setSales] = useState({})
@@ -162,7 +173,9 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
     setLoading(true)
     setError('')
     try {
-      const data = overdue
+      const data = systems
+        ? await openSystemsDepositReport(systems.branchId)
+        : overdue
         ? await openOverdueDepositReport(overdue.obligationId)
         : report?.id
           ? await getDepositReport(report.id)
@@ -180,7 +193,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
     let cancelled = false
     void Promise.resolve().then(async () => {
       try {
-        if (overdue) return
+        if (overdue || systems) return
         const data = await openDepositReport({ sucursal_tarea_id: tarea.id_sucursal_tarea })
         if (!cancelled) setReport(reportFrom(data))
       } catch (requestError) {
@@ -190,7 +203,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
       }
     })
     return () => { cancelled = true }
-  }, [overdue, tarea?.id_sucursal_tarea])
+  }, [overdue, systems, tarea?.id_sucursal_tarea])
 
   async function mutate(action, operation) {
     if (!report) return
@@ -203,7 +216,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
       setError(messageFor(requestError))
       if (requestError?.status === 409 && requestError?.detail !== 'deposit_api_disabled') {
         try {
-          const refreshed = overdue ? await openOverdueDepositReport(overdue.obligationId) : await getDepositReport(report.id)
+          const refreshed = systems ? await openSystemsDepositReport(systems.branchId) : overdue ? await openOverdueDepositReport(overdue.obligationId) : await getDepositReport(report.id)
           setReport(reportFrom(refreshed))
           if (overdue) setAccess(refreshed?.access ?? null)
         } catch {
@@ -255,7 +268,8 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
       return
     }
     void mutate('receipt', async () => {
-      const data = await addDepositReceipt(report.id, { ...receipt, expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() })
+      const addReceipt = systems ? addSystemsDepositReceipt : addDepositReceipt
+      const data = await addReceipt(report.id, { ...receipt, expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() })
       setReceipt(emptyReceipt)
       return data
     })
@@ -308,18 +322,6 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
     setConfirmation({ type: 'allocation', receipt: receiptItem, closure, values: { ...values } })
   }
 
-  function submitNoDepositado(event, closure) {
-    event.preventDefault()
-    if (hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) <= 0) return
-    const reason = reasons[closure.id]?.trim()
-    if (!validateRequired([{ name: `no-deposit-reason-${closure.id}`, value: reason, message: 'Explica el motivo de no depositado.' }])) return
-    void mutate(`no-deposit-${closure.id}`, () => declareNoDepositado(report.id, closure.id, {
-      reason,
-      expected_version: report.optimistic_version,
-      idempotency_key: newIdempotencyKey(),
-    }))
-  }
-
   const allSalesCaptured = (report?.closures ?? []).every((closure) => closure.sales_captured === true)
   const readinessValid = isValidReadiness(report?.readiness)
   const readinessBlockers = readinessValid ? report.readiness.blockers : [{ code: 'readiness_invalid' }]
@@ -332,6 +334,10 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
   const substituteReasonReady = !requiresSubstituteReason || Boolean(trimmedSubstituteReason)
   const isEligibleForDeposit = (closure) => closure.sales_captured && !closure.no_depositado_reason && (
     requiresBackendResolution(closure, readinessBlockers) || !(hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) <= 0)
+  )
+  const requiresZeroCashDeclaration = (closure) => requiresBackendResolution(closure, readinessBlockers) && hasReportedAmount(closure.outstanding_amount) && Number(closure.outstanding_amount) <= 0
+  const canDeclareNoDeposit = (closure) => isEligibleForDeposit(closure) && (
+    (report?.receipts ?? []).length === 0 || requiresZeroCashDeclaration(closure)
   )
   const selectableCurrentClosures = (report?.closures ?? []).filter(isEligibleForDeposit)
   const eligibleClosures = [...selectableCurrentClosures, ...selectableHistoricalClosures]
@@ -394,12 +400,26 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
     })
   }
 
+  function submitNoDepositado(event, closure) {
+    event.preventDefault()
+    if (!canDeclareNoDeposit(closure)) return
+    const reason = reasons[closure.id]?.trim()
+    if (!validateRequired([{ name: `no-deposit-reason-${closure.id}`, value: reason, message: 'Explica el motivo de no depositado.' }])) return
+    const declare = systems ? declareSystemsNoDepositado : declareNoDepositado
+    void mutate(`no-deposit-${closure.id}`, () => declare(report.id, closure.id, {
+      reason,
+      expected_version: report.optimistic_version,
+      idempotency_key: newIdempotencyKey(),
+    }))
+  }
+
   function confirmAction() {
     if (!confirmation) return
     if (confirmation.type === 'capture') {
       const { closure, values } = confirmation
       setConfirmation(null)
-      void mutate(`capture-${closure.id}`, () => captureDepositClosure(report.id, closure.id, { ...values, expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() }))
+      const capture = systems ? captureSystemsDepositClosure : captureDepositClosure
+      void mutate(`capture-${closure.id}`, () => capture(report.id, closure.id, { ...values, expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() }))
       return
     }
     if (confirmation.type === 'allocation') {
@@ -407,15 +427,17 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
       setConfirmation(null)
       const target = values.historical_closure_id
         ? { historical_closure_id: values.historical_closure_id }
-        : { closure_entry_id: overdue ? values.closure_entry_id : Number(values.closure_entry_id) }
-      void mutate(`allocation-${receiptItem.id}`, () => allocateDepositReceipt(report.id, receiptItem.id, { ...target, allocated_amount: values.allocated_amount, expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() }))
+        : { closure_entry_id: overdue || systems ? values.closure_entry_id : Number(values.closure_entry_id) }
+      const allocate = systems ? allocateSystemsDepositReceipt : allocateDepositReceipt
+      void mutate(`allocation-${receiptItem.id}`, () => allocate(report.id, receiptItem.id, { ...target, allocated_amount: values.allocated_amount, expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() }))
       return
     }
     setConfirmation(null)
     const submission = { expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() }
     if (requiresSubstituteReason) submission.substitute_reason = trimmedSubstituteReason
     void mutate('submit', async () => {
-      const data = await submitDepositReport(report.id, submission)
+      const submit = systems ? submitSystemsDepositReport : submitDepositReport
+      const data = await submit(report.id, submission)
       onSubmitted?.()
       return data
     })
@@ -490,7 +512,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, onClose, onSubm
                   {activeStepNumber === 2 && isEligibleForDeposit(closure) && (declarationsOpen[closure.id] ? <form onSubmit={(event) => submitNoDepositado(event, closure)} className="deposit-flow-inline" noValidate>
                     <Field label="Motivo de no depositado" required error={fieldErrors[`no-deposit-reason-${closure.id}`]}><input name={`no-deposit-reason-${closure.id}`} type="text" disabled={!canPrepareDraft} value={reasons[closure.id] ?? ''} onChange={(event) => { setReasons((current) => ({ ...current, [closure.id]: event.target.value })); if (event.target.value.trim()) clearFieldError(`no-deposit-reason-${closure.id}`) }} /></Field>
                     <div className="deposit-declaration-actions"><button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => cancelNoDepositDeclaration(closure.id)} disabled={Boolean(saving)}>Cancelar declaración</button><button type="submit" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} aria-busy={saving === `no-deposit-${closure.id}`}>{saving === `no-deposit-${closure.id}` ? 'Guardando declaración…' : 'Guardar declaración'}</button></div>
-                  </form> : <div className="deposit-closure-actions">{applicableReceipts.length > 0 && <button type="button" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} onClick={() => startAllocationForClosure(closure, String(closure.id))}>Aplicar depósito</button>}{(report?.receipts ?? []).length === 0 && <button type="button" className="tuvet-btn tuvet-btn-secondary" disabled={!canPrepareDraft || !allSalesCaptured || Boolean(saving)} onClick={() => startNoDepositDeclaration(closure.id)}>Declarar no depositado</button>}</div>)}
+                  </form> : <div className="deposit-closure-actions">{applicableReceipts.length > 0 && <button type="button" className="tuvet-btn" disabled={!canPrepareDraft || Boolean(saving)} onClick={() => startAllocationForClosure(closure, String(closure.id))}>Aplicar depósito</button>}{canDeclareNoDeposit(closure) && <button type="button" className="tuvet-btn tuvet-btn-secondary" disabled={!canPrepareDraft || !allSalesCaptured || Boolean(saving)} onClick={() => startNoDepositDeclaration(closure.id)}>Declarar no depositado</button>}</div>)}
                 </>}
               </article>})}
             </div>

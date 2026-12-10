@@ -1,6 +1,7 @@
 import { apiRequest } from '../../../services/apiClient'
 
 const BASE = '/api/depositos/gs/'
+const SYSTEMS_BASE = '/api/depositos/systems/'
 
 function errorMessage(data, fallback) {
   if (typeof data?.detail === 'string') return data.detail
@@ -27,6 +28,30 @@ function post(path, body, fallback) {
 
 export function openDepositReport(body) {
   return post(`${BASE}abrir/`, body, 'No fue posible abrir el reporte de depósito.')
+}
+
+export function openSystemsDepositReport(branchId) {
+  return post(`${SYSTEMS_BASE}abrir/`, { branch_id: branchId }, 'No fue posible abrir el depósito.')
+}
+
+export function getSystemsDepositBranches() {
+  return request(`${SYSTEMS_BASE}sucursales/`, { method: 'GET' }, 'No fue posible cargar las sucursales.')
+}
+
+export function captureSystemsDepositClosure(reportId, entryId, body) {
+  return post(`${SYSTEMS_BASE}reportes/${reportId}/cierres/${entryId}/capturar/`, body, 'No fue posible capturar las ventas.')
+}
+export function addSystemsDepositReceipt(reportId, body) {
+  return post(`${SYSTEMS_BASE}reportes/${reportId}/comprobantes/`, body, 'No fue posible agregar el comprobante.')
+}
+export function allocateSystemsDepositReceipt(reportId, receiptId, body) {
+  return post(`${SYSTEMS_BASE}reportes/${reportId}/comprobantes/${receiptId}/asignaciones/`, body, 'No fue posible asignar el comprobante.')
+}
+export function declareSystemsNoDepositado(reportId, entryId, body) {
+  return post(`${SYSTEMS_BASE}reportes/${reportId}/cierres/${entryId}/no-depositado/`, body, 'No fue posible registrar la declaración.')
+}
+export function submitSystemsDepositReport(reportId, body) {
+  return post(`${SYSTEMS_BASE}reportes/${reportId}/enviar/`, body, 'No fue posible enviar el depósito.')
 }
 
 export function getDepositReport(reportId) {

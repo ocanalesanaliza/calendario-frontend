@@ -17,6 +17,7 @@ import AreasPage from "./features/areas/pages/AreasPage";
 import MisTareasPage from "./features/operacion/pages/MisTareasPage";
 import DepositosPendientesPage from "./features/operacion/pages/DepositosPendientesPage";
 import OverdueDepositsPage from './features/operacion/pages/OverdueDepositsPage'
+import SystemsDepositPage from './features/operacion/pages/SystemsDepositPage'
 import SolicitudesPendientesPage from "./features/trabajosCampo/pages/SolicitudesPendientesPage";
 import AlmuerzosPage from "./features/almuerzos/pages/AlmuerzosPage";
 import CoberturasPage from "./features/coberturas/pages/CoberturasPage";
@@ -276,6 +277,7 @@ function App() {
           <Route path="/gerentes" element={<AreaManagerAssignmentRoute><GerentesPage /></AreaManagerAssignmentRoute>} />
           <Route path="/gerentes-operaciones" element={<GerentesOperacionesRoute><GerentesOperacionesPage /></GerentesOperacionesRoute>} />
           <Route path="/admin-master-asignaciones" element={<SystemsOnlyRoute><AdminMasterAssignmentsPage /></SystemsOnlyRoute>} />
+          <Route path="/systems/deposito-dia" element={<SystemsOnlyRoute><SystemsDepositPage /></SystemsOnlyRoute>} />
            <Route path="/alertas-operativas" element={<SystemsOnlyRoute><OperationalAlertsRoute><OperationalAlertsPage /></OperationalAlertsRoute></SystemsOnlyRoute>} />
             <Route path="/historial-rendimiento-mensual" element={<PerformanceHistoryRoute><SystemsPerformanceHistoryPage /></PerformanceHistoryRoute>} />
           <Route path="/correcciones-rendimiento-mensual" element={<MonthlyPerformanceCorrectionsRoute><MonthlyPerformanceCorrectionsPage /></MonthlyPerformanceCorrectionsRoute>} />
