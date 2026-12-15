@@ -162,11 +162,15 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
       const response = await getDepositCompliance()
       if (!perfil?.type) throw new Error('Profile unavailable')
       if (!Array.isArray(response?.branches)) throw new Error('Invalid compliance response')
+      let partial = false
       const obligations = response.branches.flatMap((branch) => {
         if (!Array.isArray(branch.obligations)) throw new Error('Invalid obligations')
         return branch.obligations.filter((obligation) => obligation.is_submitted !== true).filter((obligation) => {
           if (perfil?.type !== 'gerente_sucursal') return true
-          if (typeof obligation.show_in_gs_overdue_alert !== 'boolean') throw new Error('Alert unavailable')
+          if (typeof obligation.show_in_gs_overdue_alert !== 'boolean') {
+            partial = true
+            return false
+          }
           return obligation.show_in_gs_overdue_alert
         }).map((obligation) => ({
           obligationId: obligation.id,
@@ -177,11 +181,14 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
       if (current()) {
         setOverdueObligations(obligations)
         setOverdueDeposit((open) => open && !obligations.some((item) => item.obligationId === open.obligationId) ? null : open)
-        setOverdueVerification('ready')
+        setOverdueDepositError((error) => error && !obligations.some((item) => item.obligationId === error.item.obligationId) ? null : error)
+        setOverdueVerification(partial ? 'partial' : 'ready')
       }
     } catch {
       if (current()) {
         setOverdueObligations([])
+        setOverdueDeposit(null)
+        setOverdueDepositError(null)
         setOverdueVerification('error')
       }
     }
@@ -735,7 +742,11 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
         No se pudo verificar los depósitos vencidos{' '}
         <button type="button" onClick={() => void refreshOverdueDeposits()}>Reintentar</button>
       </p>}
-      {overdueVerification === 'ready' && overdueObligations.length > 0 && (
+      {overdueVerification === 'partial' && <p role="alert">
+        Verificación parcial de depósitos vencidos: algunas obligaciones no pudieron verificarse.{' '}
+        <button type="button" onClick={() => void refreshOverdueDeposits()}>Reintentar</button>
+      </p>}
+      {(overdueVerification === 'ready' || overdueVerification === 'partial') && overdueObligations.length > 0 && (
         <section className="overdue-deposit-obligations" aria-labelledby="overdue-deposit-title">
           <div>
             <h2 id="overdue-deposit-title">Depósitos vencidos</h2>

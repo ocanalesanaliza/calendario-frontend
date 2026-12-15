@@ -58,25 +58,83 @@ describe('MisTareasPage deposit demonstrations', () => {
     expect(screen.getByText(/1 depósito vencido/)).toBeInTheDocument()
   })
 
-  it('reports an unavailable verification when the signal is missing and retries', async () => {
-    getDepositCompliance.mockResolvedValueOnce({ branches: [{ obligations: [{ id: 'pending', is_submitted: false }] }] })
-      .mockResolvedValueOnce({ branches: [] })
+  it('shows confirmed GS obligations alongside a partial verification warning', async () => {
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [
+      { id: 'visible', execution_date: '2026-12-11', is_submitted: false, show_in_gs_overdue_alert: true },
+      { id: 'hidden', execution_date: '2026-12-12', is_submitted: false, show_in_gs_overdue_alert: false },
+      { id: 'unknown', execution_date: '2026-12-13', is_submitted: false, show_in_gs_overdue_alert: null },
+      { id: 'submitted', execution_date: '2026-12-14', is_submitted: true, show_in_gs_overdue_alert: true },
+    ] }] })
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
-    expect(await screen.findByText('No se pudo verificar los depósitos vencidos')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
-    await waitFor(() => expect(getDepositCompliance).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.queryByText('No se pudo verificar los depósitos vencidos')).not.toBeInTheDocument())
+    expect(await screen.findByText(/Verificación parcial de depósitos vencidos/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Ver detalle' }))
+    expect(screen.getByText(/11 de diciembre de 2026/)).toBeInTheDocument()
+    expect(screen.queryByText(/12 de diciembre de 2026/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/13 de diciembre de 2026/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/14 de diciembre de 2026/)).not.toBeInTheDocument()
+    expect(screen.getByText(/1 depósito vencido/)).toBeInTheDocument()
   })
 
-  it('does not show a count when the signal is invalid or the request fails', async () => {
-    getDepositCompliance.mockResolvedValueOnce({ branches: [{ obligations: [
-      { id: 'pending', is_submitted: false, show_in_gs_overdue_alert: null },
-    ] }] }).mockRejectedValueOnce(new Error('unavailable'))
+  it.each([{}, { show_in_gs_overdue_alert: 'true' }])('keeps an absent or invalid GS signal indeterminate: %j', async (signal) => {
+    getDepositCompliance.mockResolvedValue({ branches: [{ obligations: [{ id: 'pending', is_submitted: false, ...signal }] }] })
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    expect(await screen.findByText(/Verificación parcial de depósitos vencidos/)).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Depósitos vencidos' })).not.toBeInTheDocument()
+  })
+
+  it('clears stale obligations after a failed request and recovers on retry', async () => {
+    const response = { branches: [{ name: 'Sucursal Norte', obligations: [
+      { id: 'pending', is_submitted: false, show_in_gs_overdue_alert: true },
+    ] }] }
+    getDepositCompliance.mockResolvedValueOnce(response).mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(response)
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    expect(await screen.findByRole('heading', { name: 'Depósitos vencidos' })).toBeInTheDocument()
+    fireEvent.focus(window)
     expect(await screen.findByText('No se pudo verificar los depósitos vencidos')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Depósitos vencidos' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByRole('heading', { name: 'Depósitos vencidos' })).toBeInTheDocument()
+    expect(screen.queryByText('No se pudo verificar los depósitos vencidos')).not.toBeInTheDocument()
+  })
+
+  it('does not retry a stale bridge after a partial refresh', async () => {
+    getDepositCompliance
+      .mockResolvedValueOnce({ branches: [{ name: 'Old branch', obligations: [
+        { id: 'old', is_submitted: false, show_in_gs_overdue_alert: true },
+      ] }] })
+      .mockResolvedValueOnce({ branches: [{ name: 'New branch', obligations: [
+        { id: 'new', is_submitted: false, show_in_gs_overdue_alert: true },
+        { id: 'unknown', is_submitted: false },
+      ] }] })
+    openOverdueDepositReport.mockRejectedValueOnce(new Error('old bridge error'))
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalle' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Regularizar depósito vencido de Old branch' }))
+    expect(await screen.findByText('old bridge error')).toBeInTheDocument()
+    fireEvent.focus(window)
+    expect(await screen.findByText(/Verificación parcial/)).toBeInTheDocument()
+    expect(screen.queryByText('old bridge error')).not.toBeInTheDocument()
+    expect(openOverdueDepositReport).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an invalid response structure as a retryable error', async () => {
+    getDepositCompliance.mockResolvedValue({ branches: [{ obligations: null }] })
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
     expect(await screen.findByText('No se pudo verificar los depósitos vencidos')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reintentar' })).toBeInTheDocument()
+  })
+
+  it.each(['gerente_area', 'admin_master'])('preserves %s visibility without a GS signal', async (type) => {
+    perfil = { type, can_access_my_tasks: true }
+    getDepositCompliance.mockResolvedValue({ branches: [{ name: 'Sucursal Norte', obligations: [
+      { id: 'pending', execution_date: '2026-12-11', is_submitted: false },
+      { id: 'submitted', execution_date: '2026-12-12', is_submitted: true },
+    ] }] })
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalle' }))
+    expect(screen.getByText(/11 de diciembre de 2026/)).toBeInTheDocument()
+    expect(screen.queryByText(/12 de diciembre de 2026/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Verificación parcial de depósitos vencidos/)).not.toBeInTheDocument()
   })
 
   it('refreshes on focus and ignores an older response', async () => {
