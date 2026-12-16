@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest'
-import { applyInventoryGridRowUpdate, filterBranchInventoryGridRows, filterInventoryGridRows, getInventoryEditCellTarget, getInventoryEditCellTargetAfterCommit, isBranchInventoryPhysicalStockValid, isInventoryExpirationDateValid, isInventoryPhysicalStockValid, toBranchInventoryGridRow, toInventoryGridRows } from './inventoryGrid'
+import { applyInventoryGridRowUpdate, filterBranchInventoryGridRows, filterInventoryGridRows, getInventoryEditCellTarget, getInventoryEditCellTargetAfterCommit, inventoryPreviewErrorMessage, isBranchInventoryPhysicalStockValid, isInventoryExpirationDateValid, isInventoryPhysicalStockValid, toBranchInventoryGridRow, toInventoryGridRows } from './inventoryGrid'
 
 const counts = [
   { product: { code: 'A-1', product: 'Arroz', cost: 12.5, systemStock: 8 }, physicalStock: '6', expirationDate: '2026-12-31' },
   { product: { code: 'B-2', product: 'Frijoles', cost: 10, systemStock: 3 }, physicalStock: '', expirationDate: '' },
   { product: { code: 'C-3', product: 'Harina', cost: 8, systemStock: 5 }, physicalStock: '7', expirationDate: '2026-12-31' },
 ]
+
+describe('inventory preview errors', () => {
+  it('preserves existing non-date errors and reports each invalid date without hiding other errors', () => {
+    expect(inventoryPreviewErrorMessage(new Error('stock invalid'))).toBe('stock invalid')
+    const error = Object.assign(new Error('physical stock invalid'), { fields: { errors: [
+      { row: 6, fields: { expiration_date: ['invalid'], physical_stock: ['invalid'] } },
+      { row: 9, fields: { expiration_date: ['invalid'] } },
+    ] } })
+    const message = inventoryPreviewErrorMessage(error)
+    expect(message).toContain('Fila 6 — Fecha vencimiento')
+    expect(message).toContain('Fila 9 — Fecha vencimiento')
+    expect(message).toContain('physical stock invalid')
+  })
+})
 
 describe('inventory grid rows', () => {
   it('uses product codes as stable ids and exposes derived count values', () => {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { DataGrid, gridPaginatedVisibleSortedGridRowIdsSelector, useGridApiRef } from '@mui/x-data-grid'
 import { getMisTareas } from '../../operacion/services/operacionService'
-import { filterBranchInventoryGridRows, getInventoryEditCellTargetAfterCommit, toBranchInventoryGridRow } from '../inventoryGrid'
+import { filterBranchInventoryGridRows, getInventoryEditCellTargetAfterCommit, INVENTORY_BRANCH_HEADERS, inventoryPreviewErrorMessage, toBranchInventoryGridRow } from '../inventoryGrid'
 import { newIdempotencyKey, previewInventory, submitInventoryBranch } from '../inventoryService'
 import { isInventoryFieldEditable } from '../inventoryExecution'
 import { Icono } from '../../tuvet/components/TuvetUi'
@@ -198,7 +198,7 @@ export default function InventoryBranchExecutionPage() {
         setSuccess(nextRows.length ? `${nextRows.length} productos listos para conteo.` : 'El archivo no contiene productos para contar.')
       }
     } catch (requestError) {
-      setError(requestError.message || 'No se pudo previsualizar el inventario.')
+      setError(inventoryPreviewErrorMessage(requestError))
       setFile(null)
     } finally {
       setPreviewing(false)
@@ -268,8 +268,14 @@ export default function InventoryBranchExecutionPage() {
       <section className="inventory-branch-upload-card" aria-labelledby="inventory-branch-file-title">
         <div>
           <h2 id="inventory-branch-file-title">1. Archivo de inventario</h2>
-          <p>Selecciona el archivo XLSX para que el servidor valide y prepare la vista previa.</p>
-          <p>También puedes usar el formato reducido: Codigo Producto, Producto, Costo, Punto Reorden, Existencia, Existencia Fisica y Fecha de vencimiento, en ese orden. Se acepta Punto de Reorden como alternativa.</p>
+          
+          <section className="inventory-format" aria-label="Formato del archivo">
+            <h3>Formato del archivo</h3>
+            <p>Primera fila del Excel, en este orden</p>
+            <ol aria-label="Columnas del archivo">{INVENTORY_BRANCH_HEADERS.map((header) => <li key={header}>{header}</li>)}</ol>
+            <p>Fecha opcional · DD/MM/AAAA</p>
+            
+          </section>
         </div>
         <input ref={fileInputRef} id="inventory-branch-file" className="inventory-branch-file-input" aria-label="Archivo XLSX" type="file" accept={XLSX} disabled={sending || previewing} onChange={handleFileChange} />
         {file ? <div className="inventory-branch-selected-file">
@@ -279,7 +285,7 @@ export default function InventoryBranchExecutionPage() {
             <button type="button" className="inventory-branch-link" disabled={sending || previewing} onClick={() => fileInputRef.current?.click()}>Reemplazar</button>
             <button type="button" className="inventory-branch-link danger" disabled={sending || previewing} onClick={removeFile}>Quitar</button>
           </div>
-        </div> : <label className="inventory-branch-file-drop" htmlFor="inventory-branch-file"><strong>{previewing ? 'Preparando vista previa…' : 'Seleccionar archivo XLSX'}</strong><span>El archivo se procesa en el servidor; no se guarda un borrador local.</span></label>}
+        </div> : <label className="inventory-branch-file-drop" htmlFor="inventory-branch-file"><strong>{previewing ? 'Preparando vista previa…' : 'Seleccionar archivo XLSX'}</strong></label>}
       </section>
 
       {error && <p className="inventory-branch-alert error" role="alert">{error}</p>}

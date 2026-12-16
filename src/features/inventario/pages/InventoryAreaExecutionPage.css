@@ -24,6 +24,12 @@
 .inventory-area-card { padding: 20px; }
 .inventory-area-card h2 { margin: 0 0 6px; font-size: 1rem; }
 .inventory-area-card > div > p { margin: 0; color: var(--ia-muted); font-size: .92rem; }
+.inventory-area-page .inventory-format { margin-top: 16px; padding: 14px; border: 1px solid var(--ia-border); border-radius: 10px; background: var(--ia-surface); color: var(--tv-fg, #15213a); }
+.inventory-area-page .inventory-format h3 { margin: 0 0 4px; font-size: .95rem; }
+.inventory-area-page .inventory-format p { margin: 4px 0; color: inherit; font-size: .85rem; }
+.inventory-area-page .inventory-format ol { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; padding: 0; list-style: none; counter-reset: inventory-column; }
+.inventory-area-page .inventory-format li { display: flex; align-items: center; gap: 6px; box-sizing: border-box; max-width: 100%; padding: 5px 9px; border: 1px solid var(--ia-border); border-radius: 6px; background: var(--ia-surface); overflow-wrap: anywhere; counter-increment: inventory-column; font-size: .85rem; }
+.inventory-area-page .inventory-format li::before { content: counter(inventory-column); display: grid; place-items: center; flex: 0 0 20px; height: 20px; border-radius: 50%; background: var(--ia-primary); color: #fff; font-size: .75rem; font-weight: 700; }
 .inventory-area-branch-card { display: grid; gap: 14px; }
 .inventory-area-field { display: grid; gap: 7px; font-size: .9rem; font-weight: 700; }
 .inventory-area-field select { min-height: 42px; width: 100%; box-sizing: border-box; border: 1px solid var(--ia-border); border-radius: 8px; padding: 0 11px; font: inherit; color: inherit; background: var(--ia-surface); }

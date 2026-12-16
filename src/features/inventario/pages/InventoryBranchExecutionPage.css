@@ -25,6 +25,12 @@
 .inventory-branch-upload-card { padding: 20px; }
 .inventory-branch-upload-card h2 { margin: 0 0 6px; font-size: 1rem; }
 .inventory-branch-upload-card p { margin: 0; color: var(--ib-muted); font-size: .92rem; }
+.inventory-branch-page .inventory-format { margin-top: 16px; padding: 14px; border: 1px solid var(--ib-border); border-radius: 10px; background: var(--ib-surface); color: var(--tv-fg, #15213a); }
+.inventory-branch-page .inventory-format h3 { margin: 0 0 4px; font-size: .95rem; }
+.inventory-branch-upload-card .inventory-format p { margin: 4px 0; color: inherit; font-size: .85rem; }
+.inventory-branch-page .inventory-format ol { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; padding: 0; list-style: none; counter-reset: inventory-column; }
+.inventory-branch-page .inventory-format li { display: flex; align-items: center; gap: 6px; box-sizing: border-box; max-width: 100%; padding: 5px 9px; border: 1px solid var(--ib-border); border-radius: 6px; background: var(--ib-surface); overflow-wrap: anywhere; counter-increment: inventory-column; font-size: .85rem; }
+.inventory-branch-page .inventory-format li::before { content: counter(inventory-column); display: grid; place-items: center; flex: 0 0 20px; height: 20px; border-radius: 50%; background: var(--ib-primary); color: #fff; font-size: .75rem; font-weight: 700; }
 .inventory-branch-file-input { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; overflow: hidden; }
 .inventory-branch-file-input:focus + .inventory-branch-selected-file, .inventory-branch-file-input:focus + .inventory-branch-file-drop { outline: 2px solid var(--ib-primary); outline-offset: 3px; }
 .inventory-branch-file-drop, .inventory-branch-selected-file { margin-top: 16px; min-height: 68px; box-sizing: border-box; border-radius: 10px; display: flex; align-items: center; gap: 13px; }

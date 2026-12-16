@@ -113,3 +113,17 @@ export function filterBranchInventoryGridRows(rows, search, status) {
     return matchesSearch && matchesStatus
   })
 }
+
+export const INVENTORY_AREA_HEADERS = ['Codigo Producto', 'Producto', 'Costo', 'Sucursal', 'Punto Reorden', 'Existencia', 'Existencia fisica', 'Fecha vencimiento']
+export const INVENTORY_BRANCH_HEADERS = INVENTORY_AREA_HEADERS.filter((header) => header !== 'Sucursal')
+
+export function inventoryPreviewErrorMessage(error) {
+  const errors = error?.fields?.errors
+  if (!Array.isArray(errors)) return error?.message || 'No se pudo previsualizar el inventario.'
+  const dates = errors.filter((item) => Number.isInteger(item?.row) && item.fields?.expiration_date?.includes('invalid'))
+  if (!dates.length) return error?.message || 'No se pudo previsualizar el inventario.'
+  const messages = dates.map(({ row }) => `Fila ${row} — Fecha vencimiento: fecha no válida. Usa el formato DD/MM/AAAA, por ejemplo 20/12/2028, o deja la celda vacía.`)
+  const hasOtherErrors = errors.some((item) => !dates.includes(item) || Object.keys(item.fields ?? {}).some((field) => field !== 'expiration_date'))
+  if (hasOtherErrors && error.message) messages.push(error.message)
+  return messages.join(' ')
+}

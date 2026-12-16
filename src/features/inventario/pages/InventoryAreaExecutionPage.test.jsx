@@ -57,6 +57,37 @@ describe('InventoryAreaExecutionPage', () => {
     submitInventoryArea.mockReset().mockResolvedValue({})
   })
 
+  it('shows the current GA workbook columns in order', async () => {
+    renderPage()
+    const list = await screen.findByRole('list', { name: 'Columnas del archivo' })
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Codigo Producto', 'Producto', 'Costo', 'Sucursal', 'Punto Reorden', 'Existencia', 'Existencia fisica', 'Fecha vencimiento'])
+    expect(screen.getByRole('heading', { name: 'Formato del archivo' })).toBeInTheDocument()
+    expect(screen.getByText('Primera fila del Excel, en este orden')).toBeInTheDocument()
+    expect(screen.getByText('Fecha opcional · DD/MM/AAAA')).toBeInTheDocument()
+    expect(screen.getByText(/formatos anteriores también se aceptan/i)).toBeInTheDocument()
+  })
+
+  it('explains an invalid expiration date in the preview with its row', async () => {
+    const error = Object.assign(new Error('invalid'), { fields: { errors: [{ row: 6, fields: { expiration_date: ['invalid'] } }] } })
+    previewInventory.mockRejectedValueOnce(error)
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('Sucursal autorizada'), { target: { value: '8' } })
+    fireEvent.change(screen.getByLabelText('Archivo XLSX'), { target: { files: [new File(['xlsx'], 'inventory.xlsx')] } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Fila 6 — Fecha vencimiento: fecha no válida. Usa el formato DD/MM/AAAA, por ejemplo 20/12/2028, o deja la celda vacía.')
+  })
+
+  it('blocks submission when an edited physical stock is negative', async () => {
+    renderPage()
+    await selectBranchAndPreview()
+    fireEvent.click(document.querySelector('.MuiDataGrid-row[data-id="A-1"] [data-field="physical_stock"]'))
+    const physical = await screen.findByLabelText('Existencia física para Arroz')
+    fireEvent.change(physical, { target: { value: '0' } })
+    expect(screen.getByRole('button', { name: /registrar inventario/i })).toBeEnabled()
+    fireEvent.change(physical, { target: { value: '-1' } })
+    expect(screen.getByRole('button', { name: /registrar inventario/i })).toBeDisabled()
+    expect(submitInventoryArea).not.toHaveBeenCalled()
+  })
+
   it('reloads the direct route and resolves its authorized area inventory occurrence', async () => {
     renderPage()
     expect(await screen.findByRole('heading', { name: 'Conteo de inventario de área' })).toBeInTheDocument()
