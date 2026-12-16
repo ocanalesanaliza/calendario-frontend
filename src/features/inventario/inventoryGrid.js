@@ -117,13 +117,46 @@ export function filterBranchInventoryGridRows(rows, search, status) {
 export const INVENTORY_AREA_HEADERS = ['Codigo Producto', 'Producto', 'Costo', 'Sucursal', 'Punto Reorden', 'Existencia', 'Existencia fisica', 'Fecha vencimiento']
 export const INVENTORY_BRANCH_HEADERS = INVENTORY_AREA_HEADERS.filter((header) => header !== 'Sucursal')
 
+const PREVIEW_FIELD_LABELS = {
+  reorder_point: 'Punto Reorden', stock: 'Existencia', physical_stock: 'Existencia física',
+  cost: 'Costo', expiration_date: 'Fecha vencimiento', code: 'Codigo Producto',
+  product: 'Producto', branch: 'Sucursal', file: 'Archivo',
+}
+
+function previewFieldMessage(field, codes) {
+  const values = Array.isArray(codes) ? codes : [codes]
+  return values.map((code) => {
+    if (code === 'invalid') {
+      if (field === 'expiration_date') return 'fecha no válida. Usa el formato DD/MM/AAAA, por ejemplo 20/12/2028, o deja la celda vacía.'
+      if (field === 'reorder_point') return 'el valor no es un número válido. Ingresa un número o deja la celda vacía si quieres omitir ese producto.'
+      if (field === 'physical_stock') return 'ingresa un número válido mayor o igual a 0.'
+      if (field === 'stock') return 'el valor no es un número válido. Ingresa un número; puede ser negativo.'
+      if (field === 'cost') return 'el valor no es un número válido. Ingresa un número.'
+    }
+    if (code === 'required') return 'falta un valor obligatorio. Completa la celda y vuelve a seleccionar el archivo.'
+    const detail = typeof code === 'string' && code.trim() ? `${code}. ` : ''
+    return `${detail}Revisa ${field === 'file' ? 'el archivo y vuelve a seleccionarlo' : 'la celda y vuelve a seleccionar el archivo'}.`
+  }).join(' ')
+}
+
 export function inventoryPreviewErrorMessage(error) {
   const errors = error?.fields?.errors
-  if (!Array.isArray(errors)) return error?.message || 'No se pudo previsualizar el inventario.'
-  const dates = errors.filter((item) => Number.isInteger(item?.row) && item.fields?.expiration_date?.includes('invalid'))
-  if (!dates.length) return error?.message || 'No se pudo previsualizar el inventario.'
-  const messages = dates.map(({ row }) => `Fila ${row} — Fecha vencimiento: fecha no válida. Usa el formato DD/MM/AAAA, por ejemplo 20/12/2028, o deja la celda vacía.`)
-  const hasOtherErrors = errors.some((item) => !dates.includes(item) || Object.keys(item.fields ?? {}).some((field) => field !== 'expiration_date'))
-  if (hasOtherErrors && error.message) messages.push(error.message)
-  return messages.join(' ')
+  const fallback = 'No se pudo previsualizar el inventario.'
+  if (!errors) return error?.message || fallback
+  if (!Array.isArray(errors) && Array.isArray(errors.headers)) {
+    return 'No pudimos leer las columnas del archivo.\nLos nombres o el orden de la primera fila no coinciden con un formato aceptado.\nRevisa el bloque “Formato del archivo”, corrige el Excel y vuelve a seleccionarlo.'
+  }
+  const messages = Array.isArray(errors)
+    ? errors.flatMap((item) => {
+      if (!Number.isInteger(item?.row) || !item.fields || typeof item.fields !== 'object') {
+        return typeof item === 'string' ? item : 'No pudimos leer una fila del archivo. Revisa sus datos y vuelve a seleccionarlo.'
+      }
+      return Object.entries(item.fields).map(([field, codes]) =>
+        `Fila ${item.row} — ${PREVIEW_FIELD_LABELS[field] ?? field}: ${previewFieldMessage(field, codes)}`)
+    })
+    : typeof errors === 'object'
+      ? Object.entries(errors).map(([field, codes]) => `${PREVIEW_FIELD_LABELS[field] ?? field}: ${previewFieldMessage(field, codes)}`)
+      : typeof errors === 'string' ? [errors] : []
+  // The service message can contain successful rows; only inspect the error subtree.
+  return messages.join('\n') || `${fallback} Revisa el archivo y vuelve a seleccionarlo.`
 }

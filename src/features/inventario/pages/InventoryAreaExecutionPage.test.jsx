@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import InventoryAreaExecutionPage from './InventoryAreaExecutionPage'
+import { previewError, previewErrorCases } from '../previewErrorCases'
 
 const { discoverAreaBranches, getMonthlyAreaOccurrences, previewInventory, submitInventoryArea } = vi.hoisted(() => ({
   discoverAreaBranches: vi.fn(),
@@ -55,6 +56,17 @@ describe('InventoryAreaExecutionPage', () => {
     discoverAreaBranches.mockReset().mockResolvedValue({ branches: [{ id: 8, code: 'TGU-01', name: 'Centro' }] })
     previewInventory.mockReset().mockResolvedValue({ rows: previewRows })
     submitInventoryArea.mockReset().mockResolvedValue({})
+  })
+
+  it.each(previewErrorCases)('explains $name without valid product data', async ({ errors, messages }) => {
+    previewInventory.mockRejectedValueOnce(previewError(errors))
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('Sucursal autorizada'), { target: { value: '8' } })
+    fireEvent.change(screen.getByLabelText('Archivo XLSX'), { target: { files: [new File(['xlsx'], 'inventory.xlsx')] } })
+    const alert = await screen.findByRole('alert')
+    messages.forEach((message) => expect(alert).toHaveTextContent(message))
+    expect(alert).not.toHaveTextContent('VALID-PRODUCT')
+    expect(screen.getByRole('button', { name: 'Registrar inventario' })).toBeDisabled()
   })
 
   it('shows the current GA workbook columns in order', async () => {

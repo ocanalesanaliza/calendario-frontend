@@ -8,6 +8,23 @@ const counts = [
 ]
 
 describe('inventory preview errors', () => {
+  it('handles empty errors without leaking successful products or mutating input', () => {
+    const error = {
+      message: 'VALID-SECRET invalid',
+      fields: { rows: [{ product: 'VALID-SECRET' }], errors: [] },
+    }
+    const before = JSON.stringify(error)
+    expect(inventoryPreviewErrorMessage(error)).toBe('No se pudo previsualizar el inventario. Revisa el archivo y vuelve a seleccionarlo.')
+    expect(JSON.stringify(error)).toBe(before)
+  })
+
+  it('handles malformed error rows without leaking successful products', () => {
+    expect(inventoryPreviewErrorMessage({
+      message: 'VALID-SECRET invalid',
+      fields: { rows: [{ product: 'VALID-SECRET' }], errors: [null] },
+    })).toBe('No pudimos leer una fila del archivo. Revisa sus datos y vuelve a seleccionarlo.')
+  })
+
   it('preserves existing non-date errors and reports each invalid date without hiding other errors', () => {
     expect(inventoryPreviewErrorMessage(new Error('stock invalid'))).toBe('stock invalid')
     const error = Object.assign(new Error('physical stock invalid'), { fields: { errors: [
@@ -17,7 +34,49 @@ describe('inventory preview errors', () => {
     const message = inventoryPreviewErrorMessage(error)
     expect(message).toContain('Fila 6 — Fecha vencimiento')
     expect(message).toContain('Fila 9 — Fecha vencimiento')
-    expect(message).toContain('physical stock invalid')
+    expect(message).toContain('Fila 6 — Existencia física: ingresa un número válido mayor o igual a 0.')
+    expect(message).not.toContain('physical stock invalid')
+  })
+
+  it.each([
+    { headers: ['Codigo Producto', 'Producto'] },
+    { headers: ['Codigo Producto', 'Producto'], gs_reduced_headers: ['Codigo Producto'] },
+  ])('explains rejected headers without comparing columns', (errors) => {
+    const message = inventoryPreviewErrorMessage(Object.assign(new Error('Codigo Producto Producto'), { fields: { rows: [], errors } }))
+    expect(message).toBe('No pudimos leer las columnas del archivo.\nLos nombres o el orden de la primera fila no coinciden con un formato aceptado.\nRevisa el bloque “Formato del archivo”, corrige el Excel y vuelve a seleccionarlo.')
+  })
+
+  it('uses backend rows and fields without including valid row data', () => {
+    const error = Object.assign(new Error('A-1 Arroz invalid invalid'), { fields: {
+      rows: [{ code: 'A-1', product: 'Arroz', stock: -2 }],
+      errors: [
+        { row: 4, fields: { reorder_point: ['invalid'] } },
+        { row: 12, fields: { stock: ['invalid'], cost: ['invalid'] } },
+      ],
+    } })
+    expect(inventoryPreviewErrorMessage(error)).toBe([
+      'Fila 4 — Punto Reorden: el valor no es un número válido. Ingresa un número o deja la celda vacía si quieres omitir ese producto.',
+      'Fila 12 — Existencia: el valor no es un número válido. Ingresa un número; puede ser negativo.',
+      'Fila 12 — Costo: el valor no es un número válido. Ingresa un número.',
+    ].join('\n'))
+  })
+
+  it('preserves unknown messages but never falls back to flattened valid rows', () => {
+    expect(inventoryPreviewErrorMessage(new Error('Servicio no disponible'))).toBe('Servicio no disponible')
+    expect(inventoryPreviewErrorMessage({})).toBe('No se pudo previsualizar el inventario.')
+    const fields = { rows: [{ product: 'Arroz' }], errors: [
+      { row: 7, fields: { product: ['required'], future_field: ['new_rule'] } },
+    ] }
+    const message = inventoryPreviewErrorMessage(Object.assign(new Error('Arroz required new_rule'), { fields }))
+    expect(message).toContain('Fila 7 — Producto: falta un valor obligatorio. Completa la celda y vuelve a seleccionar el archivo.')
+    expect(message).toContain('Fila 7 — future_field: new_rule. Revisa la celda y vuelve a seleccionar el archivo.')
+    expect(message).not.toContain('Arroz')
+  })
+
+  it('keeps useful file errors without valid row data', () => {
+    expect(inventoryPreviewErrorMessage(Object.assign(new Error('Arroz invalid_xlsx'), {
+      fields: { rows: [{ product: 'Arroz' }], errors: { file: ['invalid_xlsx'] } },
+    }))).toBe('Archivo: invalid_xlsx. Revisa el archivo y vuelve a seleccionarlo.')
   })
 })
 

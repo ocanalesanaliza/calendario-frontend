@@ -112,3 +112,4 @@
 }
 
 @media (prefers-reduced-motion: reduce) { .inventory-area-button, .inventory-area-progress-track span { transition: none; } }
+.inventory-area-alert.error { white-space: pre-line; overflow-wrap: anywhere; }

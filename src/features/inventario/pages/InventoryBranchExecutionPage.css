@@ -107,3 +107,4 @@
 }
 
 @media (prefers-reduced-motion: reduce) { .inventory-branch-button, .inventory-branch-progress-track span { transition: none; } }
+.inventory-branch-alert.error { white-space: pre-line; overflow-wrap: anywhere; }

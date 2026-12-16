@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import InventoryBranchExecutionPage from './InventoryBranchExecutionPage'
+import { previewError, previewErrorCases } from '../previewErrorCases'
 
 const { getMisTareas, previewInventory, submitInventoryBranch } = vi.hoisted(() => ({
   getMisTareas: vi.fn(),
@@ -57,6 +58,16 @@ describe('InventoryBranchExecutionPage', () => {
     getMisTareas.mockReset().mockResolvedValue(response)
     previewInventory.mockReset().mockResolvedValue({ rows: previewRows })
     submitInventoryBranch.mockReset().mockResolvedValue({})
+  })
+
+  it.each(previewErrorCases)('explains $name without valid product data', async ({ errors, messages }) => {
+    previewInventory.mockRejectedValueOnce(previewError(errors))
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('Archivo XLSX'), { target: { files: [new File(['xlsx'], 'inventory.xlsx')] } })
+    const alert = await screen.findByRole('alert')
+    messages.forEach((message) => expect(alert).toHaveTextContent(message))
+    expect(alert).not.toHaveTextContent('VALID-PRODUCT')
+    expect(screen.getByRole('button', { name: 'Registrar inventario' })).toBeDisabled()
   })
 
   it('shows the current GS workbook columns in order', async () => {

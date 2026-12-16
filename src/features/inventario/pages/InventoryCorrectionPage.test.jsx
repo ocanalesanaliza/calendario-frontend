@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import InventoryCorrectionPage from './InventoryCorrectionPage'
+import { previewError, previewErrorCases } from '../previewErrorCases'
 
 const { getHistoryDetail, previewInventory, correctInventory } = vi.hoisted(() => ({ getHistoryDetail: vi.fn(), previewInventory: vi.fn(), correctInventory: vi.fn() }))
 
@@ -10,6 +11,18 @@ vi.mock('../inventoryService', () => ({ getHistoryDetail, previewInventory, corr
 function Location() { return <output data-testid="location">{useLocation().pathname}</output> }
 
 describe('InventoryCorrectionPage', () => {
+  it.each(['inventory_branch', 'inventory_area'].flatMap((inventoryType) =>
+    previewErrorCases.map((testCase) => ({ ...testCase, inventoryType })),
+  ))('explains $name in $inventoryType correction', async ({ inventoryType, errors, messages }) => {
+    getHistoryDetail.mockResolvedValue({ submission: { id: 501, inventory_type: inventoryType, expected_version: 2 } })
+    previewInventory.mockRejectedValueOnce(previewError(errors))
+    render(<MemoryRouter initialEntries={['/historial-inventarios/501/corregir']}><Routes><Route path="/historial-inventarios/:submissionId/corregir" element={<InventoryCorrectionPage />} /></Routes></MemoryRouter>)
+    fireEvent.change(await screen.findByLabelText('Archivo XLSX'), { target: { files: [new File(['xlsx'], 'inventory.xlsx')] } })
+    const alert = await screen.findByRole('alert')
+    messages.forEach((message) => expect(alert).toHaveTextContent(message))
+    expect(alert).not.toHaveTextContent('VALID-PRODUCT')
+    expect(screen.getByRole('button', { name: 'Enviar corrección' })).toBeDisabled()
+  })
   it.each(['inventory_branch', 'inventory_area'])('explains an invalid expiration date in %s preview', async (inventoryType) => {
     getHistoryDetail.mockResolvedValue({ submission: { id: 501, inventory_type: inventoryType, expected_version: 2 } })
     previewInventory.mockRejectedValueOnce(Object.assign(new Error('invalid'), { fields: { errors: [{ row: 6, fields: { expiration_date: ['invalid'] } }] } }))
