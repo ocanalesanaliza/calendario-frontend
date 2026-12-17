@@ -18,6 +18,21 @@ const report = (overrides = {}) => ({
 })
 const capturedClosure = (overrides = {}) => ({ id: 71, closure_date: '2026-11-01', sales_captured: true, total_sales: '100.00', cash_sales: '70.00', card_sales: '30.00', no_depositado_reason: null, ...overrides })
 const backendError = ({ status = 400, detail }) => Object.assign(new Error(detail), { status, detail })
+const partiallyCoveredReport = (overrides = {}) => report({
+  optimistic_version: 7,
+  occurrence: { execution_date: '2026-12-17', branch_code: 'TEG-004' },
+  closures: [capturedClosure({
+    closure_date: '2026-12-16', total_sales: '4589.54', cash_sales: '4589.54',
+    card_sales: '0.00', deposited_amount: '3868.00', outstanding_amount: '721.54',
+  })],
+  receipts: ['1202.00', '1434.00', '1232.00'].map((amount, index) => ({
+    id: 81 + index, reference: `TEG-${index + 1}`, deposited_amount: amount,
+    allocated_amount: amount, unallocated_amount: '0.00', deposited_on: '2026-12-17',
+    allocations: [{ id: 91 + index, closure_entry_id: 71, allocated_amount: amount }],
+  })),
+  readiness: { ready_to_submit: true, blockers: [] },
+  ...overrides,
+})
 
 function renderModal() {
   return render(<DepositDemoModal tarea={task} fecha="2026-11-02" sucursal="Sucursal Norte" onClose={vi.fn()} />)
@@ -27,6 +42,128 @@ describe('DepositDemoModal', () => {
   beforeEach(() => {
     Object.values(api).forEach((mock) => mock.mockReset())
     api.openDepositReport.mockResolvedValue({ report: report() })
+  })
+
+  it('returns to deposits without losing receipts and adds and assigns the fourth receipt before explicit review', async () => {
+    const initial = partiallyCoveredReport()
+    const fourth = { id: 84, reference: 'TEG-4', deposited_amount: '721.54', allocated_amount: '0.00', unallocated_amount: '721.54', deposited_on: '2026-12-17', allocations: [] }
+    const withFourth = {
+      ...initial, optimistic_version: 8, receipts: [...initial.receipts, fourth],
+      readiness: { ready_to_submit: false, blockers: [{ code: 'receipt_unallocated_amount', reference: 'TEG-4', unallocated_amount: '721.54' }] },
+    }
+    const fullyCovered = {
+      ...initial, optimistic_version: 9,
+      closures: [{ ...initial.closures[0], deposited_amount: '4589.54', outstanding_amount: '0.00' }],
+      receipts: [...initial.receipts, { ...fourth, allocated_amount: '721.54', unallocated_amount: '0.00', allocations: [{ closure_entry_id: 71, allocated_amount: '721.54' }] }],
+    }
+    api.openDepositReport.mockResolvedValue({ report: initial })
+    api.addDepositReceipt.mockResolvedValue({ report: withFourth })
+    api.allocateDepositReceipt.mockResolvedValue({ report: fullyCovered })
+    renderModal()
+
+    expect(await screen.findByRole('button', { name: 'Revisar y enviar reporte' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Volver a Resolver depósitos' }))
+    expect(screen.getByText('Paso activo: Resolver depósitos')).toBeInTheDocument()
+    initial.receipts.forEach((receipt) => expect(screen.getByText(`Comprobante ${receipt.reference}`)).toBeInTheDocument())
+    expect(screen.getByText(/Ventas capturadas · Total: L 4,589.54/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar depósito' }))
+    expect(screen.getByLabelText('Monto depositado *')).toHaveAttribute('max', '721.54')
+    fireEvent.change(screen.getByLabelText('Monto depositado *'), { target: { value: '721.54' } })
+    fireEvent.change(screen.getByLabelText('Referencia *'), { target: { value: 'TEG-4' } })
+    fireEvent.change(screen.getByLabelText('Fecha de depósito *'), { target: { value: '2026-12-17' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar comprobante' }))
+    await waitFor(() => expect(api.addDepositReceipt).toHaveBeenCalledWith(initial.id, expect.objectContaining({
+      deposited_amount: '721.54', reference: 'TEG-4', deposited_on: '2026-12-17', expected_version: 7,
+    })))
+    const card = (await screen.findByText('Comprobante TEG-4')).closest('article')
+    fireEvent.change(within(card).getByLabelText('Cierre capturado *'), { target: { value: '71' } })
+    expect(within(card).getByLabelText('Monto asignado *')).toHaveValue(721.54)
+    fireEvent.click(within(card).getByRole('button', { name: 'Asignar comprobante' }))
+    expect(api.allocateDepositReceipt).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar asignación' }))
+    await waitFor(() => expect(api.allocateDepositReceipt).toHaveBeenCalledWith(initial.id, 84, expect.objectContaining({
+      closure_entry_id: 71, allocated_amount: '721.54', expected_version: 8,
+    })))
+    expect(await screen.findByRole('button', { name: 'Revisar y enviar reporte' })).toBeEnabled()
+    expect(api.submitDepositReport).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar y enviar reporte' }))
+    const review = await screen.findByRole('dialog', { name: 'Revisar y enviar reporte' })
+    expect(within(review).getByRole('article', { name: 'Comprobante TEG-4' })).toBeInTheDocument()
+    expect(within(review).getAllByText('L 0.00').length).toBeGreaterThan(0)
+    expect(api.submitDepositReport).not.toHaveBeenCalled()
+    expect(api.captureDepositClosure).not.toHaveBeenCalled()
+    expect(api.declareNoDepositado).not.toHaveBeenCalled()
+    expect(api.openDepositReport).toHaveBeenCalledTimes(1)
+    expect(withFourth.receipts.slice(0, 3)).toEqual(initial.receipts)
+    expect(fullyCovered.receipts.slice(0, 3)).toEqual(initial.receipts)
+  })
+
+  it.each([
+    ['0.00', '721.54'],
+    ['500.00', '221.54'],
+  ])('limits new receipts using only unassigned balance %s, leaving capacity %s', async (available, capacity) => {
+    const initial = partiallyCoveredReport()
+    const receipts = [...initial.receipts, {
+      id: 84, reference: 'PARTIAL', deposited_amount: '600.00', allocated_amount: '100.00',
+      unallocated_amount: available, deposited_on: '2026-12-17', allocations: [],
+    }]
+    const draft = partiallyCoveredReport({
+      receipts, readiness: { ready_to_submit: false, blockers: [{ code: 'receipt_unallocated_amount' }] },
+    })
+    api.openDepositReport.mockResolvedValue({ report: draft })
+    api.addDepositReceipt.mockResolvedValue({ report: draft })
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar depósito' }))
+    expect(screen.getByLabelText('Monto depositado *')).toHaveAttribute('max', capacity)
+    fireEvent.change(screen.getByLabelText('Monto depositado *'), { target: { value: (Number(capacity) + 0.01).toFixed(2) } })
+    fireEvent.change(screen.getByLabelText('Referencia *'), { target: { value: 'NEW' } })
+    fireEvent.change(screen.getByLabelText('Fecha de depósito *'), { target: { value: '2026-12-17' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar comprobante' }))
+    expect(screen.getByText(`El monto no puede superar L ${capacity}, pendiente por cubrir.`)).toBeInTheDocument()
+    expect(api.addDepositReceipt).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Monto depositado *'), { target: { value: capacity } })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar comprobante' }))
+    await waitFor(() => expect(api.addDepositReceipt).toHaveBeenCalledWith(draft.id, expect.objectContaining({ deposited_amount: capacity })))
+    expect(api.submitDepositReport).not.toHaveBeenCalled()
+  })
+
+  it('preserves the explicit choice to review and send with an outstanding balance after returning', async () => {
+    api.openDepositReport.mockResolvedValue({ report: partiallyCoveredReport() })
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a Resolver depósitos' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar a Revisar y enviar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar y enviar reporte' }))
+    const review = await screen.findByRole('dialog', { name: 'Revisar y enviar reporte' })
+    expect(within(review).getByText('L 721.54')).toBeInTheDocument()
+    expect(within(review).getByRole('button', { name: 'Enviar reporte completo' })).toBeEnabled()
+    expect(api.submitDepositReport).not.toHaveBeenCalled()
+  })
+
+  it('does not allow extra receipts when returning to already covered closures', async () => {
+    const initial = partiallyCoveredReport()
+    api.openDepositReport.mockResolvedValue({ report: {
+      ...initial, closures: [{ ...initial.closures[0], outstanding_amount: '0.00' }],
+    } })
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Volver a Resolver depósitos' }))
+    expect(screen.getByRole('button', { name: 'Registrar depósito' })).toBeDisabled()
+    expect(screen.queryByLabelText('Monto depositado *')).not.toBeInTheDocument()
+    expect(api.addDepositReceipt).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Continuar a Revisar y enviar' }))
+    expect(screen.getByRole('button', { name: 'Revisar y enviar reporte' })).toBeEnabled()
+  })
+
+  it.each([
+    { state: 'submitted', canRead: true, canPrepare: true },
+    { state: 'draft', canRead: true, canPrepare: false },
+    { state: 'draft', canRead: false, canPrepare: true },
+  ])('does not allow returning for state $state, read $canRead, prepare $canPrepare', async ({ state, canRead, canPrepare }) => {
+    render(<DepositDemoModal overdue={{
+      obligationId: 'obligation', report: partiallyCoveredReport({ state }),
+      access: { can_read_draft: canRead, can_prepare_draft: canPrepare, can_submit: true },
+    }} onClose={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Volver a Resolver depósitos' })).not.toBeInTheDocument()
+    expect(api.addDepositReceipt).not.toHaveBeenCalled()
   })
 
   it('keeps step one limited to sales capture actions', async () => {

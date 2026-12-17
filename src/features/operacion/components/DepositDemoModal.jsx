@@ -122,6 +122,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
   const [sales, setSales] = useState({})
   const [receipt, setReceipt] = useState(emptyReceipt)
   const [receiptFormOpen, setReceiptFormOpen] = useState(false)
+  const [resolvingDeposits, setResolvingDeposits] = useState(false)
   const [allocations, setAllocations] = useState({})
   const [reasons, setReasons] = useState({})
   const [substituteReason, setSubstituteReason] = useState('')
@@ -212,6 +213,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
     try {
       const data = await operation()
       setReport(reportFrom(data))
+      setResolvingDeposits(false)
     } catch (requestError) {
       setError(messageFor(requestError))
       if (requestError?.status === 409 && requestError?.detail !== 'deposit_api_disabled') {
@@ -342,13 +344,14 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
   const selectableCurrentClosures = (report?.closures ?? []).filter(isEligibleForDeposit)
   const eligibleClosures = [...selectableCurrentClosures, ...selectableHistoricalClosures]
   const totalPendingDepositInCents = eligibleClosures.reduce((total, closure) => total + amountInCents(closure.outstanding_amount), 0)
-  const totalRegisteredReceiptsInCents = (report?.receipts ?? []).reduce((total, receiptItem) => total + amountInCents(receiptItem.deposited_amount), 0)
   const hasMeasuredPendingDeposits = eligibleClosures.some((closure) => hasReportedAmount(closure.outstanding_amount))
-  const receiptCapacityInCents = Math.max(0, totalPendingDepositInCents - totalRegisteredReceiptsInCents)
-  const canRegisterReceipt = !hasMeasuredPendingDeposits || receiptCapacityInCents > 0
   const applicableReceipts = (report?.receipts ?? []).filter((item) => Number(item.unallocated_amount) > 0)
   const totalAvailableInCents = applicableReceipts.reduce((total, item) => total + amountInCents(item.unallocated_amount), 0)
-  const activeStepNumber = !allSalesCaptured ? 1 : (readyForReview || eligibleClosures.length === 0) ? 3 : 2
+  // Allocated amounts are already deducted from the backend's outstanding balances.
+  const receiptCapacityInCents = Math.max(0, totalPendingDepositInCents - totalAvailableInCents)
+  const canRegisterReceipt = eligibleClosures.length > 0 && (!hasMeasuredPendingDeposits || receiptCapacityInCents > 0)
+  const suggestedStepNumber = !allSalesCaptured ? 1 : (readyForReview || eligibleClosures.length === 0) ? 3 : 2
+  const activeStepNumber = resolvingDeposits && suggestedStepNumber === 3 ? 2 : suggestedStepNumber
   const currentClosures = report?.closures ?? []
   const capturedSalesCount = currentClosures.filter((closure) => closure.sales_captured === true).length
   const depositTargets = [...currentClosures, ...historicalClosures]
@@ -443,7 +446,18 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
     })
   }
 
-  const footer = <><button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={onClose} disabled={Boolean(saving)}>Cerrar</button>{report?.state !== 'submitted' && activeStepNumber === 3 && <button type="button" className="tuvet-btn" onClick={(event) => { event.currentTarget.focus(); if (readyForReview && canSubmit && validateSubstituteReason()) setConfirmation({ type: 'submit' }) }} disabled={!readyForReview || !canSubmit || !substituteReasonReady || Boolean(saving)} aria-describedby={!readyForReview ? 'deposit-submit-blockers' : undefined} aria-busy={saving === 'submit'}>{saving === 'submit' ? 'Enviando reporte…' : 'Revisar y enviar reporte'}</button>}</>
+  const footer = <>
+    <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={onClose} disabled={Boolean(saving)}>Cerrar</button>
+    {report?.state === 'draft' && canReadDraft && canPrepareDraft && activeStepNumber === 3 && <button
+      type="button" className="tuvet-btn tuvet-btn-secondary" disabled={Boolean(saving)}
+      onClick={() => setResolvingDeposits(true)}
+    >Volver a Resolver depósitos</button>}
+    {report?.state === 'draft' && resolvingDeposits && activeStepNumber === 2 && suggestedStepNumber === 3 && <button
+      type="button" className="tuvet-btn tuvet-btn-secondary" disabled={Boolean(saving)}
+      onClick={() => setResolvingDeposits(false)}
+    >Continuar a Revisar y enviar</button>}
+    {report?.state !== 'submitted' && activeStepNumber === 3 && <button type="button" className="tuvet-btn" onClick={(event) => { event.currentTarget.focus(); if (readyForReview && canSubmit && validateSubstituteReason()) setConfirmation({ type: 'submit' }) }} disabled={!readyForReview || !canSubmit || !substituteReasonReady || Boolean(saving)} aria-describedby={!readyForReview ? 'deposit-submit-blockers' : undefined} aria-busy={saving === 'submit'}>{saving === 'submit' ? 'Enviando reporte…' : 'Revisar y enviar reporte'}</button>}
+  </>
 
   return <Modal title={overdue ? 'Registrar depósito vencido' : 'Registrar depósito'} subtitle={overdue ? 'Preparación sustitutiva autorizada' : tarea?.tarea?.nombre} icon="archivo" wide className="tema-analiza" onClose={onClose} footer={footer}>
     <div className="deposit-flow">
@@ -460,7 +474,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
             <ol className="deposit-step-list" aria-label="Pasos para preparar el depósito">
               {depositSteps.map((step, index) => <li key={step.label} aria-current={index + 1 === activeStepNumber ? 'step' : undefined} className={index + 1 === activeStepNumber ? 'is-current' : index + 1 < activeStepNumber ? 'is-complete' : ''}><span aria-hidden="true">{index + 1 < activeStepNumber ? '✓' : index + 1}</span><span>{step.label}{step.meta && <span className="deposit-step-meta"> · {step.meta}</span>}</span></li>)}
             </ol>
-            <div className={`deposit-readiness-state ${readyForReview ? 'is-ready' : ''}`} role="status">{readyForReview ? 'Listo para revisión y envío.' : <><strong>Paso activo: {activeStep.label}</strong><span>{activeStep.instruction}</span></>}</div>
+            <div className={`deposit-readiness-state ${readyForReview ? 'is-ready' : ''}`} role="status">{readyForReview && activeStepNumber === 3 ? 'Listo para revisión y envío.' : <><strong>Paso activo: {activeStep.label}</strong><span>{activeStep.instruction}</span></>}</div>
             {!readyForReview && <ul id="deposit-submit-blockers" className="deposit-readiness-blockers">{readinessBlockers.map((blocker, index) => <li key={`${blocker.code}-${blocker.closure_entry_id ?? index}`}>{readinessMessage(blocker)}</li>)}</ul>}
           </section>
           {activeStepNumber === 3 && requiresSubstituteReason && <FormSection title="Envío sustituto" description="Registra el motivo autorizado para este envío.">
