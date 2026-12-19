@@ -50,7 +50,10 @@ function fillReceipt(amount) {
   fireEvent.click(screen.getByRole('button', { name: 'Agregar comprobante' }))
 }
 
-beforeEach(() => Object.values(api).forEach((mock) => mock.mockReset()))
+beforeEach(() => {
+  sessionStorage.clear()
+  Object.values(api).forEach((mock) => mock.mockReset())
+})
 
 it.each(modes)('%s return preserves unsaved form and explicit pending review', async (mode) => {
   const report = fixture()

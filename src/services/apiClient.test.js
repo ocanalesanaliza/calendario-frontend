@@ -5,6 +5,8 @@ import { setOrganizationContext } from './organizationContext'
 function createStorage() {
   const values = new Map()
   return {
+    get length() { return values.size },
+    key: (index) => [...values.keys()][index] ?? null,
     getItem: (key) => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, String(value)),
     removeItem: (key) => values.delete(key),
@@ -61,6 +63,17 @@ describe('apiRequest organization context', () => {
     expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty(
       'X-Calendar-Country-ID',
     )
+  })
+
+  it('clears deposit drafts when an expired session cannot be refreshed', async () => {
+    sessionStorage.setItem('deposit-draft:v1:normal:44', '{"sales":{}}')
+    sessionStorage.setItem('unrelated', 'keep')
+    vi.stubGlobal('window', { location: { href: '' } })
+    fetchMock.mockResolvedValueOnce({ status: 401 })
+    await expect(apiRequest('/api/test/')).rejects.toThrow('No refresh token')
+    expect(sessionStorage.getItem('deposit-draft:v1:normal:44')).toBeNull()
+    expect(sessionStorage.getItem('unrelated')).toBe('keep')
+    expect(window.location.href).toBe('/Login')
   })
 
   it('keeps JSON content type for JSON request bodies', async () => {

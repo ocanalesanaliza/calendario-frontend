@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Aviso, EstadoCarga, Field, FormSection, Modal } from '../../tuvet/components/TuvetUi'
 import '../../tuvet/tuvet.css'
 import { addDepositReceipt, allocateDepositReceipt, captureDepositClosure, declareNoDepositado, getDepositReport, openDepositReport, openOverdueDepositReport, submitDepositReport, openSystemsDepositReport, captureSystemsDepositClosure, addSystemsDepositReceipt, allocateSystemsDepositReceipt, declareSystemsNoDepositado, submitSystemsDepositReport } from '../services/depositService'
 import './DepositDemo.css'
 import './DepositDemoModal.css'
+import { buildDraftKey, clearDraft, loadDraft, saveDraft } from './depositDraftStorage'
 
 const formatAmount = (value) => `L ${new Intl.NumberFormat('es-HN', {
   minimumFractionDigits: 2,
@@ -114,19 +115,25 @@ function ConfirmationModal({ title, children, confirmLabel, onConfirm, onCancel,
 }
 
 export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null, onClose, onSubmitted }) {
+  // Systems opens the report before mounting; include its ID to isolate reporting periods.
+  const draftKey = systems
+    ? buildDraftKey('systems', systems.branchId, systems.report?.id)
+    : overdue ? buildDraftKey('overdue', overdue.obligationId) : buildDraftKey('normal', tarea?.id_sucursal_tarea)
+  const [initialDraft] = useState(() => loadDraft(draftKey) ?? {})
+  const submittedRef = useRef((systems?.report ?? overdue?.report)?.state === 'submitted')
   const [report, setReport] = useState(systems?.report ?? overdue?.report ?? null)
   const [access, setAccess] = useState(overdue?.access ?? null)
   const [loading, setLoading] = useState(!(systems?.report ?? overdue?.report))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState('')
-  const [sales, setSales] = useState({})
-  const [receipt, setReceipt] = useState(emptyReceipt)
+  const [sales, setSales] = useState(initialDraft.sales ?? {})
+  const [receipt, setReceipt] = useState({ ...emptyReceipt, ...initialDraft.receipt })
   const [receiptFormOpen, setReceiptFormOpen] = useState(false)
   const [resolvingDeposits, setResolvingDeposits] = useState(false)
-  const [allocations, setAllocations] = useState({})
-  const [reasons, setReasons] = useState({})
-  const [substituteReason, setSubstituteReason] = useState('')
-  const [substituteReasonTouched, setSubstituteReasonTouched] = useState(false)
+  const [allocations, setAllocations] = useState(initialDraft.allocations ?? {})
+  const [reasons, setReasons] = useState(initialDraft.reasons ?? {})
+  const [substituteReason, setSubstituteReason] = useState(initialDraft.substituteReason ?? '')
+  const [substituteReasonTouched, setSubstituteReasonTouched] = useState(initialDraft.substituteReasonTouched ?? false)
   const [declarationsOpen, setDeclarationsOpen] = useState({})
   const [fieldErrors, setFieldErrors] = useState({})
   const [focusTarget, setFocusTarget] = useState('')
@@ -135,6 +142,58 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
   const errorRef = useRef(null)
   const historicalClosures = report?.historical_pending_closures ?? []
   const selectableHistoricalClosures = historicalClosures.filter((closure) => Number(closure.outstanding_amount) > 0)
+
+  useEffect(() => {
+    if (submittedRef.current) clearDraft(draftKey)
+    else saveDraft(draftKey, { sales, receipt, allocations, reasons, substituteReason, substituteReasonTouched })
+  }, [draftKey, sales, receipt, allocations, reasons, substituteReason, substituteReasonTouched])
+
+  const reconcileDraft = useCallback((nextReport, action = '') => {
+    if (!nextReport) return
+    if (nextReport.state === 'submitted' || action === 'submit') {
+      submittedRef.current = true
+      clearDraft(draftKey)
+      return
+    }
+    const without = (current, ids) => {
+      const next = { ...current }
+      ids.forEach((id) => delete next[id])
+      return next
+    }
+    const closures = nextReport.closures ?? []
+    const captured = closures.filter((item) => item.sales_captured === true).map((item) => item.id)
+    const declared = closures.filter((item) => item.no_depositado_reason).map((item) => item.id)
+    const allocated = []
+    if (action.startsWith('allocation-')) allocated.push(action.slice('allocation-'.length))
+    setSales((current) => without(current, captured))
+    setReasons((current) => without(current, declared))
+    setAllocations((current) => without(current, allocated))
+    if (action === 'receipt') setReceipt(emptyReceipt)
+  }, [draftKey])
+
+  function confirmedConflictAction(action, nextReport) {
+    if (!nextReport) return ''
+    if (action === 'receipt') {
+      const previous = new Set((report.receipts ?? []).map((item) => String(item.id)))
+      return (nextReport.receipts ?? []).some((item) =>
+        !previous.has(String(item.id)) && item.reference === receipt.reference
+        && item.deposited_on === receipt.deposited_on
+        && amountInCents(item.deposited_amount) === amountInCents(receipt.deposited_amount)) ? action : ''
+    }
+    if (!action.startsWith('allocation-')) return ''
+    const id = action.slice('allocation-'.length)
+    const wanted = allocations[id]
+    if (!wanted) return ''
+    const previous = (report.receipts ?? []).find((item) => String(item.id) === id)
+    const refreshed = (nextReport.receipts ?? []).find((item) => String(item.id) === id)
+    const previousIds = new Set((previous?.allocations ?? []).map((item) => String(item.id)))
+    const applied = (refreshed?.allocations ?? []).some((item) =>
+      item.id != null && !previousIds.has(String(item.id))
+      && String(item.historical_closure_id ?? '') === String(wanted.historical_closure_id ?? '')
+      && String(item.closure_entry_id ?? '') === String(wanted.closure_entry_id ?? '')
+      && amountInCents(item.allocated_amount) === amountInCents(wanted.allocated_amount))
+    return applied ? action : ''
+  }
 
   useLayoutEffect(() => {
     if (focusTarget) document.querySelector(`[name="${focusTarget}"]`)?.focus()
@@ -181,6 +240,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
         : report?.id
           ? await getDepositReport(report.id)
           : await openDepositReport({ sucursal_tarea_id: tarea.id_sucursal_tarea })
+      reconcileDraft(reportFrom(data))
       setReport(reportFrom(data))
       if (overdue) setAccess(data?.access ?? null)
     } catch (requestError) {
@@ -196,7 +256,10 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
       try {
         if (overdue || systems) return
         const data = await openDepositReport({ sucursal_tarea_id: tarea.id_sucursal_tarea })
-        if (!cancelled) setReport(reportFrom(data))
+        if (!cancelled) {
+          reconcileDraft(reportFrom(data))
+          setReport(reportFrom(data))
+        }
       } catch (requestError) {
         if (!cancelled) setError(messageFor(requestError))
       } finally {
@@ -204,7 +267,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
       }
     })
     return () => { cancelled = true }
-  }, [overdue, systems, tarea?.id_sucursal_tarea])
+  }, [overdue, systems, tarea?.id_sucursal_tarea, reconcileDraft])
 
   async function mutate(action, operation) {
     if (!report) return
@@ -212,6 +275,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
     setError('')
     try {
       const data = await operation()
+      reconcileDraft(reportFrom(data), action)
       setReport(reportFrom(data))
       setResolvingDeposits(false)
     } catch (requestError) {
@@ -219,6 +283,8 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
       if (requestError?.status === 409 && requestError?.detail !== 'deposit_api_disabled') {
         try {
           const refreshed = systems ? await openSystemsDepositReport(systems.branchId) : overdue ? await openOverdueDepositReport(overdue.obligationId) : await getDepositReport(report.id)
+          const confirmed = confirmedConflictAction(action, reportFrom(refreshed))
+          reconcileDraft(reportFrom(refreshed), confirmed)
           setReport(reportFrom(refreshed))
           if (overdue) setAccess(refreshed?.access ?? null)
         } catch {
@@ -272,7 +338,6 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
     void mutate('receipt', async () => {
       const addReceipt = systems ? addSystemsDepositReceipt : addDepositReceipt
       const data = await addReceipt(report.id, { ...receipt, expected_version: report.optimistic_version, idempotency_key: newIdempotencyKey() })
-      setReceipt(emptyReceipt)
       return data
     })
   }
@@ -441,6 +506,8 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
     void mutate('submit', async () => {
       const submit = systems ? submitSystemsDepositReport : submitDepositReport
       const data = await submit(report.id, submission)
+      clearDraft(draftKey)
+      submittedRef.current = true
       onSubmitted?.()
       return data
     })

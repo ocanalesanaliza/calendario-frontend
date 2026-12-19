@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { getCurrentProfile } from '../services/authService'
 import { clearTokens, getAccessToken, setTokens } from '../../../services/tokenStorage'
 import { clearOrganizationContext } from '../../../services/organizationContext'
+import { clearAllDepositDrafts } from '../../operacion/components/depositDraftStorage'
 
 const AuthContext = createContext(null)
 
@@ -56,6 +57,7 @@ export function AuthProvider({ children }) {
   }
 
   function logout() {
+    clearAllDepositDrafts()
     clearOrganizationContext()
     clearTokens()
     setPerfil(null)

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider, useAuth } from './AuthContext'
 
@@ -17,6 +17,11 @@ vi.mock('../../../services/tokenStorage', () => ({
 function ProfileProbe() {
   const { perfil, perfilLoading } = useAuth()
   return <><p>{perfil?.type ?? 'sin perfil'}</p><p>{String(perfilLoading)}</p></>
+}
+
+function LogoutProbe() {
+  const { logout } = useAuth()
+  return <button onClick={logout}>Logout</button>
 }
 
 describe('AuthContext', () => {
@@ -50,5 +55,15 @@ describe('AuthContext', () => {
     render(<AuthProvider><ProfileProbe /></AuthProvider>)
 
     await waitFor(() => expect(screen.getByText('sistemas')).toBeInTheDocument())
+  })
+
+  it('removes deposit drafts on logout without removing unrelated session data', () => {
+    sessionStorage.setItem('deposit-draft:v1:normal:44', '{"sales":{}}')
+    sessionStorage.setItem('unrelated', 'keep')
+    render(<AuthProvider><LogoutProbe /></AuthProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Logout' }))
+    expect(sessionStorage.getItem('deposit-draft:v1:normal:44')).toBeNull()
+    expect(sessionStorage.getItem('unrelated')).toBe('keep')
+    sessionStorage.removeItem('unrelated')
   })
 })

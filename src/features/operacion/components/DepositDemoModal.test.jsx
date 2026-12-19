@@ -40,8 +40,102 @@ function renderModal() {
 
 describe('DepositDemoModal', () => {
   beforeEach(() => {
+    sessionStorage.clear()
     Object.values(api).forEach((mock) => mock.mockReset())
     api.openDepositReport.mockResolvedValue({ report: report() })
+  })
+
+  it.each(['systems', 'overdue'])('clears a stale draft when %s opens a submitted report', async (mode) => {
+    const key = mode === 'systems' ? 'deposit-draft:v1:systems:7:opaque-report-id' : 'deposit-draft:v1:overdue:77'
+    sessionStorage.setItem(key, JSON.stringify({ sales: { 71: { total_sales: '999' } } }))
+    const submitted = report({ state: 'submitted', closures: [capturedClosure()] })
+    const props = mode === 'systems'
+      ? { systems: { branchId: 7, report: submitted } }
+      : { overdue: { obligationId: 77, report: submitted, access: { can_read_draft: true } } }
+    render(<DepositDemoModal {...props} onClose={vi.fn()} />)
+    await waitFor(() => expect(sessionStorage.getItem(key)).toBeNull())
+  })
+
+  it('restores typed sales after closing without persisting validation or confirmation state', async () => {
+    const first = renderModal()
+    fireEvent.change(await screen.findByLabelText('Ventas totales *'), { target: { value: '125' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Capturar ventas' }))
+    expect(await screen.findByText('Ingresa las ventas en efectivo.')).toBeInTheDocument()
+    const saved = JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44'))
+    expect(saved.sales['71'].total_sales).toBe('125')
+    expect(saved).not.toHaveProperty('fieldErrors')
+    expect(saved).not.toHaveProperty('confirmation')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' }).at(-1))
+    first.unmount()
+    renderModal()
+    expect(await screen.findByLabelText('Ventas totales *')).toHaveValue(125)
+    expect(screen.queryByText('Ingresa las ventas en efectivo.')).not.toBeInTheDocument()
+  })
+
+  it('does not mix normal, overdue and systems drafts', async () => {
+    const first = renderModal()
+    fireEvent.change(await screen.findByLabelText('Ventas totales *'), { target: { value: '125' } })
+    first.unmount()
+    const second = render(<DepositDemoModal overdue={{ obligationId: 44, report: report(), access: { can_read_draft: true, can_prepare_draft: true } }} onClose={vi.fn()} />)
+    expect(screen.getByLabelText('Ventas totales *')).toHaveValue(null)
+    second.unmount()
+    render(<DepositDemoModal systems={{ branchId: 44, report: report() }} onClose={vi.fn()} />)
+    expect(screen.getByLabelText('Ventas totales *')).toHaveValue(null)
+  })
+
+  it('prunes captured sales after the server confirms them', async () => {
+    api.captureDepositClosure.mockResolvedValue({ report: report({ closures: [capturedClosure()] }) })
+    renderModal()
+    fireEvent.change(await screen.findByLabelText('Ventas totales *'), { target: { value: '100' } })
+    fireEvent.change(screen.getByLabelText('Ventas en efectivo *'), { target: { value: '70' } })
+    fireEvent.change(screen.getByLabelText('Ventas con tarjeta *'), { target: { value: '30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Capturar ventas' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar captura' }))
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).sales).toEqual({}))
+  })
+
+  it('prunes a partially applied allocation confirmed by a 409 refresh', async () => {
+    const initial = report({
+      closures: [capturedClosure({ outstanding_amount: '100.00' })],
+      receipts: [{ id: 81, reference: 'REF', deposited_amount: '100.00', unallocated_amount: '100.00', allocations: [] }],
+    })
+    api.openDepositReport.mockResolvedValue({ report: initial })
+    api.allocateDepositReceipt.mockRejectedValue(backendError({ status: 409, detail: 'conflict' }))
+    api.getDepositReport.mockResolvedValue({ report: {
+      ...initial, receipts: [{ ...initial.receipts[0], unallocated_amount: '50.00', allocations: [{ id: 91, closure_entry_id: 71, allocated_amount: '50.00' }] }],
+    } })
+    renderModal()
+    fireEvent.change(await screen.findByLabelText('Cierre capturado *'), { target: { value: '71' } })
+    fireEvent.change(screen.getByLabelText('Monto asignado *'), { target: { value: '50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Asignar comprobante' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar asignación' }))
+    await waitFor(() => expect(api.getDepositReport).toHaveBeenCalled())
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).allocations).toEqual({}))
+  })
+
+  it('preserves an unconfirmed allocation after another allocation consumes the receipt', async () => {
+    const initial = report({
+      closures: [capturedClosure({ outstanding_amount: '100.00' })],
+      receipts: [{ id: 81, reference: 'REF', deposited_amount: '100.00', unallocated_amount: '100.00', allocations: [] }],
+    })
+    api.openDepositReport.mockResolvedValue({ report: initial })
+    api.allocateDepositReceipt.mockRejectedValue(backendError({ status: 409, detail: 'conflict' }))
+    api.getDepositReport.mockResolvedValue({ report: {
+      ...initial, receipts: [{ ...initial.receipts[0], unallocated_amount: '0.00', allocations: [{ id: 91, closure_entry_id: 72, allocated_amount: '100.00' }] }],
+    } })
+    const mounted = renderModal()
+    fireEvent.change(await screen.findByLabelText('Cierre capturado *'), { target: { value: '71' } })
+    fireEvent.change(screen.getByLabelText('Monto asignado *'), { target: { value: '50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Asignar comprobante' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar asignación' }))
+    await waitFor(() => expect(api.getDepositReport).toHaveBeenCalled())
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).allocations['81'])
+      .toMatchObject({ closure_entry_id: '71', allocated_amount: '50' }))
+    mounted.unmount()
+    api.openDepositReport.mockResolvedValue(await api.getDepositReport.mock.results[0].value)
+    renderModal()
+    await waitFor(() => expect(api.openDepositReport).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).allocations['81']).toMatchObject({ closure_entry_id: '71', allocated_amount: '50' })
   })
 
   it('returns to deposits without losing receipts and adds and assigns the fourth receipt before explicit review', async () => {
@@ -621,6 +715,7 @@ describe('DepositDemoModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Guardar declaración' }))
     await waitFor(() => expect(api.declareNoDepositado).toHaveBeenCalledWith('opaque-report-id', 'opaque-closure-entry', expect.objectContaining({ reason: 'Bank service unavailable', expected_version: 9, idempotency_key: expect.any(String) })))
     expect(await screen.findByText('No depositado: Bank service unavailable')).toBeInTheDocument()
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).reasons).toEqual({}))
     expect(screen.queryByRole('button', { name: 'Declarar no depositado' })).not.toBeInTheDocument()
   })
 
@@ -637,6 +732,7 @@ describe('DepositDemoModal', () => {
     fireEvent.change(screen.getByLabelText('Fecha de depósito *'), { target: { value: '2026-11-02' } })
     fireEvent.click(screen.getByRole('button', { name: 'Agregar comprobante' }))
     await screen.findByText('Comprobante REF-1')
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).receipt).toEqual({ deposited_amount: '', reference: '', deposited_on: '' }))
     fireEvent.change(screen.getByLabelText('Cierre capturado *'), { target: { value: '71' } })
     fireEvent.change(screen.getByLabelText('Monto asignado *'), { target: { value: '70.00' } })
     fireEvent.click(screen.getByRole('button', { name: 'Asignar comprobante' }))
@@ -644,6 +740,7 @@ describe('DepositDemoModal', () => {
     expect(await screen.findByText('Esta asignación no podrá modificarse.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar asignación' }))
     await waitFor(() => expect(api.allocateDepositReceipt).toHaveBeenCalledWith('opaque-report-id', 81, expect.objectContaining({ closure_entry_id: 71, allocated_amount: '70.00', expected_version: 3 })))
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).allocations).toEqual({}))
   })
 
   it('prefills the assigned amount with the smallest balance when a closure is selected', async () => {
@@ -797,6 +894,7 @@ describe('DepositDemoModal', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Enviar reporte completo' }))
     await waitFor(() => expect(api.submitDepositReport).toHaveBeenCalledWith('opaque-report-id', expect.objectContaining({ expected_version: 1 })))
     expect(await screen.findByText('El reporte fue enviado correctamente.')).toBeInTheDocument()
+    expect(sessionStorage.getItem('deposit-draft:v1:normal:44')).toBeNull()
   })
 
   it('requires and trims a substitute submission reason before a GA can submit an overdue report', async () => {

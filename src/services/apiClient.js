@@ -1,5 +1,6 @@
 import { clearTokens, getAccessToken, getRefreshToken, setAccessToken } from './tokenStorage'
 import { getOrganizationContext } from './organizationContext'
+import { clearAllDepositDrafts } from '../features/operacion/components/depositDraftStorage'
 
 const BASE_URL = import.meta.env.VITE_API_URL
 
@@ -35,6 +36,7 @@ function processQueue(error, token = null) {
 }
 
 function logout() {
+  clearAllDepositDrafts()
   clearTokens()
   window.location.href = '/Login'
 }
