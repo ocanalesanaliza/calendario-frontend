@@ -5,9 +5,11 @@ import SystemsPerformanceHistoryPage from './SystemsPerformanceHistoryPage'
 
 const service = vi.hoisted(() => ({ getPerformanceHistory: vi.fn(), getAreas: vi.fn() }))
 const evaluations = vi.hoisted(() => ({ getGAMonthlyEvaluations: vi.fn(), getGAMonthlyEvaluationHistory: vi.fn(), createGAMonthlyEvaluation: vi.fn(), correctGAMonthlyEvaluation: vi.fn() }))
+const evidence = vi.hoisted(() => ({ getSystemsOccurrences: vi.fn(), getSystemsOccurrenceDetail: vi.fn() }))
 vi.mock('../services/performanceHistoryService', () => ({ getPerformanceHistory: service.getPerformanceHistory }))
 vi.mock('../../areas/services/areasService', () => ({ getAreas: service.getAreas }))
 vi.mock('../../gaMonthlyEvaluations/services/gaMonthlyEvaluationsService', () => evaluations)
+vi.mock('../services/systemsEvidenceService', () => evidence)
 
 const areas = [{ id_area: 7, codigo: 'NORTE', nombre: 'Área Norte', activo: true }, { id_area: 8, codigo: 'SUR', nombre: 'Área Sur', activo: false }]
 const result = (kind = 'definitive', state = 'closed') => ({
@@ -21,10 +23,44 @@ describe('SystemsPerformanceHistoryPage', () => {
   beforeEach(() => {
     service.getAreas.mockReset(); service.getPerformanceHistory.mockReset()
     Object.values(evaluations).forEach((mock) => mock.mockReset())
+    Object.values(evidence).forEach((mock) => mock.mockReset())
+    sessionStorage.setItem('calendar_organization_context', JSON.stringify({ company_id: 1, country_id: 2 }))
     service.getAreas.mockResolvedValue(areas)
     service.getPerformanceHistory.mockResolvedValue({ results: [result()], next_cursor: null })
     evaluations.getGAMonthlyEvaluations.mockResolvedValue({ evaluations: [{ id: 81, score: '87.50', comment: 'Seguimiento', issuer_go: { name: 'GO Ana' } }] })
     evaluations.getGAMonthlyEvaluationHistory.mockResolvedValue({ history: [{ id: 80, version: 1, score: '80.00', comment: '', reason: '' }, { id: 81, version: 2, score: '87.50', comment: 'Seguimiento', reason: 'Revisión operativa' }] })
+  })
+
+  it.each([['provisional', 'open'], ['definitive', 'closed'], ['provisional', 'not_applicable'], ['definitive', 'not_applicable']])('opens tasks for %s %s without a snapshot', async (kind, state) => {
+    service.getPerformanceHistory.mockResolvedValue({ results: [{ ...result(kind, state), area: { id: 7, nombre: 'Norte' }, responsibility: { id: 19 }, performance: { kind, state } }] })
+    evidence.getSystemsOccurrences.mockResolvedValue({ results: [], manual_results: [], next_cursor: null })
+    renderPage()
+    const button = await screen.findByRole('button', { name: 'Ver tareas y evidencia' })
+    button.focus()
+    fireEvent.click(button)
+    expect(await screen.findByText(/no demuestra ausencia histórica/i)).toBeInTheDocument()
+    expect(evidence.getSystemsOccurrences).toHaveBeenCalledWith({ areaId: 7, responsibilityId: 19, month: '2026-10', limit: 25 })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' }).at(-1))
+    expect(button).toHaveFocus()
+  })
+
+  it('preserves filters and paged rows when the task modal closes', async () => {
+    const scoped = { ...result(), area: { id: 7, nombre: 'Norte' }, responsibility: { id: 19 } }
+    service.getPerformanceHistory.mockResolvedValueOnce({ results: [scoped], next_cursor: 'next' }).mockResolvedValueOnce({ results: [{ ...scoped, period: '2026-09' }], next_cursor: null })
+    evidence.getSystemsOccurrences.mockResolvedValue({ results: [], manual_results: [] })
+    renderPage()
+    await screen.findByRole('button', { name: 'Cargar más' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cargar más' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Ver tareas y evidencia' })).toHaveLength(2))
+    const from = screen.getByLabelText('Desde').value
+    const selected = screen.getAllByRole('button', { name: 'Ver tareas y evidencia' })[1]
+    selected.focus()
+    fireEvent.click(selected)
+    await screen.findByText('No hay tareas registradas disponibles para esta fila.')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' }).at(-1))
+    expect(screen.getAllByRole('button', { name: 'Ver tareas y evidencia' })).toHaveLength(2)
+    expect(screen.getByLabelText('Desde')).toHaveValue(from)
+    expect(selected).toHaveFocus()
   })
 
   it('shows inactive areas, searches a matching one-month range, and never exposes snapshot ids', async () => {

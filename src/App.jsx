@@ -54,6 +54,7 @@ import AparienciaPage from './features/apariencia/pages/AparienciaPage'
 import { AparienciaProvider } from './features/apariencia/AparienciaContext'
 import OperationalAlertsPage from './features/operationalAlerts/pages/OperationalAlertsPage'
 import SystemsPerformanceHistoryPage from './features/performanceHistory/pages/SystemsPerformanceHistoryPage'
+import SystemsEvidencePage from './features/performanceHistory/pages/SystemsEvidencePage'
 import MonthlyPerformanceCorrectionsPage from './features/monthlyPerformanceCorrections/pages/MonthlyPerformanceCorrectionsPage'
 import GOAreaPerformanceHistoryPage from './features/goPerformanceHistory/pages/GOAreaPerformanceHistoryPage'
 import GOInventoryEvidencePage from './features/goStructuredEvidence/pages/GOInventoryEvidencePage'
@@ -277,7 +278,9 @@ function App() {
           <Route path="/gerentes" element={<AreaManagerAssignmentRoute><GerentesPage /></AreaManagerAssignmentRoute>} />
           <Route path="/gerentes-operaciones" element={<GerentesOperacionesRoute><GerentesOperacionesPage /></GerentesOperacionesRoute>} />
           <Route path="/admin-master-asignaciones" element={<SystemsOnlyRoute><AdminMasterAssignmentsPage /></SystemsOnlyRoute>} />
-          <Route path="/systems/deposito-dia" element={<SystemsOnlyRoute><SystemsDepositPage /></SystemsOnlyRoute>} />
+           <Route path="/systems/deposito-dia" element={<SystemsOnlyRoute><SystemsDepositPage /></SystemsOnlyRoute>} />
+          <Route path="/evidencia-systems/inventario/:reference" element={<PerformanceHistoryRoute><SystemsEvidencePage kind="inventory" /></PerformanceHistoryRoute>} />
+          <Route path="/evidencia-systems/depositos/:reference" element={<PerformanceHistoryRoute><SystemsEvidencePage kind="deposit_review" /></PerformanceHistoryRoute>} />
            <Route path="/alertas-operativas" element={<SystemsOnlyRoute><OperationalAlertsRoute><OperationalAlertsPage /></OperationalAlertsRoute></SystemsOnlyRoute>} />
             <Route path="/historial-rendimiento-mensual" element={<PerformanceHistoryRoute><SystemsPerformanceHistoryPage /></PerformanceHistoryRoute>} />
           <Route path="/correcciones-rendimiento-mensual" element={<MonthlyPerformanceCorrectionsRoute><MonthlyPerformanceCorrectionsPage /></MonthlyPerformanceCorrectionsRoute>} />

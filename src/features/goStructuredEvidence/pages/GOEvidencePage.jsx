@@ -53,7 +53,7 @@ function inventorySummary(rows) {
   }, { products: 0, differences: 0, counted: 0 })
 }
 
-function InventoryEvidence({ detail }) {
+export function InventoryEvidence({ detail }) {
   const branch = detail?.branch ?? { code: detail?.branch_code, name: detail?.branch_name }
   const revisions = Array.isArray(detail?.revisions) ? detail.revisions : []
   return <div className="go-structured-evidence__stack">
@@ -117,7 +117,7 @@ function DepositCase({ item, index }) {
   </article>
 }
 
-function DepositEvidence({ detail }) {
+export function DepositEvidence({ detail }) {
   const receipts = Array.isArray(detail?.receipts) ? detail.receipts : []
   const decisions = Array.isArray(detail?.decisions) ? detail.decisions : []
   const cases = Array.isArray(detail?.closures) ? detail.closures.map((closure) => {

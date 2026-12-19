@@ -185,13 +185,6 @@ function manualClassificationLabel(classification) {
   return MANUAL_CLASSIFICATION_LABELS[classification] ?? displayValue(classification)
 }
 
-function revisionHistory(detail) {
-  const history = Array.isArray(detail?.revision_history) ? detail.revision_history : []
-  const latest = detail?.latest_revision
-  if (!latest?.effective_at) return history
-  return history.some((revision) => revision?.effective_at === latest.effective_at) ? history : [...history, latest]
-}
-
 function uniqueOccurrences(items, existing = []) {
   const knownIds = new Set(existing.map(occurrenceId).filter(Boolean))
   return [...existing, ...items.filter((item) => {
@@ -502,7 +495,6 @@ export default function GOAreaPerformanceHistoryPage() {
       {occurrenceModal && <Modal title="Evidencia de ocurrencias" subtitle="Consulta de solo lectura autorizada para el segmento seleccionado." icon="archivo" wide onClose={closeOccurrences} footer={<button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={closeOccurrences}>Cerrar</button>}>
         {occurrenceDetail ? (() => {
           const currentStatus = occurrenceStatus(occurrenceDetail?.latest_revision?.status)
-          const revisions = revisionHistory(occurrenceDetail)
           const currentRevision = occurrenceDetail?.latest_revision?.effective_at
           return <div className="go-evidence-detail">
             <button type="button" className="tuvet-btn tuvet-btn-link go-evidence-back" onClick={() => { setOccurrenceDetail(null); setDetailError('') }}>Volver a la lista</button>
@@ -510,10 +502,6 @@ export default function GOAreaPerformanceHistoryPage() {
             <section className="go-evidence-detail-section" aria-labelledby="go-evidence-detail-metadata-title">
               <h4 id="go-evidence-detail-metadata-title">Detalles de la ocurrencia</h4>
               <dl className="go-evidence-detail-metadata"><div><dt>Fecha de origen</dt><dd>{formatDate(occurrenceDetail?.origin_date_local)}</dd></div><div><dt>Mes de atribución</dt><dd>{formatMonth(occurrenceDetail?.attribution_month)}</dd></div><div><dt>Peso congelado</dt><dd>{displayValue(occurrenceDetail?.frozen_weight)}</dd></div></dl>
-            </section>
-            <section className="go-evidence-detail-timeline" aria-labelledby="go-evidence-detail-history-title">
-              <h4 id="go-evidence-detail-history-title">Historial de revisiones</h4>
-              <ol className="go-evidence-revision-list" aria-label="Historial de revisiones">{revisions.map((revision, index) => { const status = occurrenceStatus(revision?.status); const isCurrent = revision?.effective_at === currentRevision; return <li key={`${revision?.effective_at ?? 'revision'}-${index}`} className={isCurrent ? 'is-current' : ''}><span className={`go-evidence-revision-marker go-evidence-record-status-${status.tone}`} aria-hidden="true" /><div><strong>{status.label}</strong><time dateTime={revision?.effective_at ?? undefined}>{formatCompactDate(revision?.effective_at)}</time></div>{isCurrent ? <span className="go-evidence-current-label">Estado actual</span> : null}</li> })}</ol>
             </section>
             {(occurrenceDetail.evidence_actions ?? []).map(safeEvidenceAction).filter(Boolean).map((action) => <button key={`${action.path}-${action.reference}`} type="button" className="tuvet-btn tuvet-btn-secondary go-evidence-action" onClick={() => openEvidenceAction(action)}>{action.label}</button>)}
           </div>

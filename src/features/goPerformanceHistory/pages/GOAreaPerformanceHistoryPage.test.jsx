@@ -174,7 +174,7 @@ describe('GOAreaPerformanceHistoryPage', () => {
     expect(service.getGOOccurrences).toHaveBeenCalledWith({ areaId: 7, responsibilityId: 1, fromMonth: '2026-10', toMonth: '2026-10', limit: 25 })
     expect(screen.queryByText('opaque-occurrence-id')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Inventario mensual/ }))
-    expect(await screen.findByText('Historial de revisiones')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Inventario mensual' })).toBeInTheDocument()
     expect(service.getGOOccurrenceDetail).toHaveBeenCalledWith('opaque-occurrence-id')
     expect(screen.queryByRole('button', { name: /editar|corregir|aprobar|reconocer|systems|t8/i })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Volver a la lista' }))
@@ -312,20 +312,20 @@ describe('GOAreaPerformanceHistoryPage', () => {
     expect(within(dialog).getByText('octubre de 2026')).toBeInTheDocument()
     expect(within(dialog).getByText('2.50')).toBeInTheDocument()
     expect(dialog.querySelector('.go-evidence-detail-status')).toHaveTextContent('Pendiente')
-    expect(within(dialog).getByText('Completada')).toBeInTheDocument()
-    expect(within(dialog).getByText(/21 oct/)).toBeInTheDocument()
+    expect(within(dialog).queryByText('Completada')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/21 oct/)).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain('opaque-occurrence-id')
     expect(window.location.search).toBe('')
   })
 
-  it('prioritizes the current occurrence status and presents revisions as a compact timeline', async () => {
+  it('shows only the current occurrence status without the revision timeline or earlier dates', async () => {
     service.getGOOccurrenceDetail.mockResolvedValueOnce({
       task: { title: 'Revisión de depósitos' },
-      origin_date_local: '2026-11-04',
+      origin_date_local: '2026-11-01',
       attribution_month: '2026-11',
       frozen_weight: '0.50',
-      latest_revision: { status: 'completed', effective_at: '2026-11-05T16:01:00Z' },
-      revision_history: [{ status: 'pending', effective_at: '2026-11-04T15:19:00Z' }],
+      latest_revision: { status: 'justified', effective_at: '2026-11-05T16:01:00Z' },
+      revision_history: [{ status: 'pending', effective_at: '2026-11-02T15:19:00Z' }, { status: 'overdue', effective_at: '2026-11-03T15:19:00Z' }, { status: 'justified', effective_at: '2026-11-05T16:01:00Z' }],
     })
     render(<GOAreaPerformanceHistoryPage />)
 
@@ -333,12 +333,13 @@ describe('GOAreaPerformanceHistoryPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Inventario mensual/ }))
 
     expect(await screen.findByRole('heading', { name: 'Revisión de depósitos' })).toBeInTheDocument()
-    expect(document.querySelector('.go-evidence-detail-status')).toHaveTextContent('Completada')
+    expect(document.querySelector('.go-evidence-detail-status')).toHaveTextContent('Justificada')
     expect(screen.getByRole('button', { name: 'Volver a la lista' })).toHaveClass('tuvet-btn-link')
-    const timeline = screen.getByRole('list', { name: 'Historial de revisiones' })
-    expect(within(timeline).getByText('Pendiente')).toBeInTheDocument()
-    expect(within(timeline).getByText('Completada')).toBeInTheDocument()
-    expect(timeline.querySelector('.is-current')).toHaveTextContent('Completada')
+    expect(screen.queryByText('Historial de revisiones')).not.toBeInTheDocument()
+    expect(screen.queryByText('Pendiente')).not.toBeInTheDocument()
+    expect(screen.queryByText('Vencida')).not.toBeInTheDocument()
+    expect(screen.queryByText(/2 nov/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/3 nov/)).not.toBeInTheDocument()
   })
 
   it('preserves list-issued structured evidence, renders only allowlisted actions, and keeps the modal open', async () => {
@@ -402,7 +403,7 @@ describe('GOAreaPerformanceHistoryPage', () => {
 
     expect(await screen.findByText('Tarea sin título disponible')).toBeInTheDocument()
     expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3)
-    expect(screen.getByRole('heading', { name: 'Historial de revisiones' })).toBeInTheDocument()
+    expect(screen.getByText('Estado no disponible')).toBeInTheDocument()
   })
 
   it('presents occurrence evidence as full-width records with separate title and date metadata, while keeping detail metadata responsive and opaque values internal', async () => {
@@ -417,7 +418,7 @@ describe('GOAreaPerformanceHistoryPage', () => {
     expect(window.location.search).toBe('')
 
     fireEvent.click(evidenceRecord)
-    expect(await screen.findByText('Historial de revisiones')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Inventario mensual' })).toBeInTheDocument()
     expect(document.querySelector('.go-evidence-detail-metadata')).toBeInTheDocument()
     expect(document.querySelector('.go-evidence-detail-section')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Ver inventario de área|Ver revisión de depósitos/i })).not.toBeInTheDocument()

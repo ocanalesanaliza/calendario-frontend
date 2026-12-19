@@ -4,6 +4,7 @@ import { Aviso, EstadoCarga, Modal, PageHeader } from '../../tuvet/components/Tu
 import { getAreas } from '../../areas/services/areasService'
 import { getPerformanceHistory } from '../services/performanceHistoryService'
 import GAMonthlyEvaluationPanel from '../../gaMonthlyEvaluations/components/GAMonthlyEvaluationPanel'
+import SystemsOccurrencesModal from '../components/SystemsOccurrencesModal'
 import '../../tuvet/tuvet.css'
 import './SystemsPerformanceHistoryPage.css'
 
@@ -63,7 +64,7 @@ function responsibilityLabel(responsibility) {
   return 'Gerente histórico no disponible'
 }
 
-function HistoryRow({ row, onSelectTarget, onEvaluationHistory }) {
+function HistoryRow({ row, onSelectTarget, onEvaluationHistory, onOccurrences }) {
   const performance = row?.performance ?? {}
   const definitive = performance.kind === 'definitive'
   const responsibility = responsibilityLabel(row?.responsibility)
@@ -89,7 +90,7 @@ function HistoryRow({ row, onSelectTarget, onEvaluationHistory }) {
         <span>{formatDate(performance.as_of)}</span>
         <small>{definitive ? 'Cierre definitivo' : 'Proyección generada'}</small>
       </td>
-      {onSelectTarget && <td>{canCorrect && <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => onSelectTarget(safeTarget)}>Corregir rendimiento</button>}{row?.responsibility?.manager?.id ? <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => onEvaluationHistory(row)}>Ver historial de evaluación</button> : null}</td>}
+      {onSelectTarget && <td>{onOccurrences && row?.area?.id && row?.responsibility?.id && row?.period && <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => onOccurrences(row)}>Ver tareas y evidencia</button>}{canCorrect && <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => onSelectTarget(safeTarget)}>Corregir rendimiento</button>}{row?.responsibility?.manager?.id ? <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => onEvaluationHistory(row)}>Ver historial de evaluación</button> : null}</td>}
     </tr>
   )
 }
@@ -111,6 +112,7 @@ export default function SystemsPerformanceHistoryPage({ selectionMode = false, o
   const [areasAttempt, setAreasAttempt] = useState(0)
   const [areasLoadError, setAreasLoadError] = useState(false)
   const [evaluationTarget, setEvaluationTarget] = useState(null)
+  const [occurrenceTarget, setOccurrenceTarget] = useState(null)
   const searchButtonRef = useRef(null)
 
   useEffect(() => {
@@ -208,7 +210,7 @@ export default function SystemsPerformanceHistoryPage({ selectionMode = false, o
         <div className="sph-table-wrap" tabIndex="0" aria-label="Resultados del historial de rendimiento mensual">
           <table className="sph-table">
             <thead><tr><th>Área</th><th>Responsabilidad</th><th>Mes</th><th>Estado</th><th>Versión</th><th>Peso esperado</th><th>Peso acreditado</th><th>Porcentaje</th><th>Actualizado</th>{(selectionMode || !selectionMode) && <th>{selectionMode ? 'Seleccionar' : 'Corrección'}</th>}</tr></thead>
-            <tbody>{rows.map((row, index) => <HistoryRow key={`${row?.period ?? 'period'}-${index}`} row={row} onSelectTarget={selectionMode ? onSelectTarget : (target) => navigate('/correcciones-rendimiento-mensual', { state: { target } })} onEvaluationHistory={openEvaluationHistory} />)}</tbody>
+            <tbody>{rows.map((row, index) => <HistoryRow key={`${row?.period ?? 'period'}-${index}`} row={row} onSelectTarget={selectionMode ? onSelectTarget : (target) => navigate('/correcciones-rendimiento-mensual', { state: { target } })} onEvaluationHistory={openEvaluationHistory} onOccurrences={selectionMode ? null : setOccurrenceTarget} />)}</tbody>
           </table>
         </div>
         {nextCursor && <button type="button" className="tuvet-btn tuvet-btn-secondary sph-load-more" onClick={() => request({ cursor: nextCursor, append: true })} disabled={loadingMore}>{loadingMore ? 'Cargando más…' : 'Cargar más'}</button>}
@@ -216,6 +218,7 @@ export default function SystemsPerformanceHistoryPage({ selectionMode = false, o
       {evaluationTarget && <Modal title="Historial de evaluación mensual" subtitle="Consulta de solo lectura versionada para Sistemas." icon="archivo" wide onClose={() => setEvaluationTarget(null)} footer={<button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => setEvaluationTarget(null)}>Cerrar</button>}>
         <GAMonthlyEvaluationPanel gaId={evaluationTarget.responsibility.manager.id} month={evaluationTarget.period} mode="systems" />
       </Modal>}
+      {occurrenceTarget && <SystemsOccurrencesModal row={occurrenceTarget} onClose={() => setOccurrenceTarget(null)} />}
     </main>
   )
 }
