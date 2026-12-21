@@ -891,6 +891,49 @@ describe('CalendarioAreaPage', () => {
     expect(screen.queryByRole('button', { name: 'Completar' })).not.toBeInTheDocument()
   })
 
+  it('offers only completion for a rescheduled quantitative manual entry on its business date', async () => {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Tegucigalpa', year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(new Date())
+    const value = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]))
+    const today = `${value.year}-${value.month}-${value.day}`
+    const manual = { id: 48, task: { name: 'Reprogramada ejecutable' }, status: 'rescheduled', effective_date: today, classification: 'quantitative' }
+    getMonthlyAreaOccurrences
+      .mockResolvedValueOnce(serviceResponse({ manual_catalog_entries: [manual] }))
+      .mockResolvedValue(serviceResponse({ manual_catalog_entries: [{ ...manual, status: 'completed' }] }))
+    completeManualCatalogEntry.mockResolvedValue({})
+    render(<CalendarioAreaPage />)
+    fireEvent.click((await screen.findByText('Reprogramada ejecutable')).closest('button'))
+    expect(screen.getByRole('button', { name: 'Completar' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Actualizar' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reprogramar' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Completar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar completar' }))
+    await waitFor(() => expect(completeManualCatalogEntry).toHaveBeenCalledWith(48, expect.any(Object), expect.any(String)))
+    await waitFor(() => expect(getMonthlyAreaOccurrences).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByText('Reprogramada ejecutable').closest('button')).toHaveClass('calendar-occurrence--completada'))
+  })
+
+  it('does not offer completion before or after the effective business date', async () => {
+    const businessDate = (offset) => {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Tegucigalpa', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts(new Date(Date.now() + offset * 86400000))
+      const value = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]))
+      return `${value.year}-${value.month}-${value.day}`
+    }
+    getMonthlyAreaOccurrences.mockResolvedValue(serviceResponse({ manual_catalog_entries: [
+      { id: 49, task: { name: 'Reprogramada futura' }, status: 'rescheduled', effective_date: businessDate(1), classification: 'quantitative' },
+      { id: 50, task: { name: 'Reprogramada pasada' }, status: 'rescheduled', effective_date: businessDate(-1), classification: 'quantitative' },
+    ] }))
+    render(<CalendarioAreaPage />)
+    for (const name of ['Reprogramada futura', 'Reprogramada pasada']) {
+      fireEvent.click((await screen.findByText(name)).closest('button'))
+      expect(screen.queryByRole('button', { name: 'Completar' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Cerrar detalle de la ocurrencia' }))
+    }
+  })
+
   it('renders overdue, cancelled, and rescheduled manual entries with their own chip families and no actions', async () => {
     const entries = [
       { id: 61, task: { name: 'Vencida manual' }, status: 'overdue', effective_date: '2026-10-10', classification: 'qualitative' },

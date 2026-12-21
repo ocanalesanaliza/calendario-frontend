@@ -881,9 +881,9 @@
 }
 
 .calendario-area-calendar .calendar-occurrence--reprogramada {
-  border-color: var(--tv-border) !important;
-  background: var(--tv-surface-muted) !important;
-  color: var(--tv-subtle) !important;
+  border-color: #304e78 !important;
+  background: #304e78 !important;
+  color: #ffffff !important;
 }
 
 .calendario-area-calendar .fc-event:hover {

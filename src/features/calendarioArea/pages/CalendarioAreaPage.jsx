@@ -55,6 +55,14 @@ function localIsoDate(date = new Date()) {
   return `${monthFromDate(date)}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+function businessIsoDate(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Tegucigalpa', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date)
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
+  return `${values.year}-${values.month}-${values.day}`
+}
+
 function parseIsoDate(value) {
   const [year, month, day] = String(value ?? '').split('-').map(Number)
   if (!year || !month || !day) return null
@@ -264,6 +272,10 @@ function OccurrenceDialog({ occurrence, onClose, onComplete, onReschedule, onMan
   const isManualCatalog = occurrence.provenance === 'manual_catalog'
   const isAdHoc = occurrence.provenance === 'ad_hoc'
   const isPendingManual = (isManualCatalog || isAdHoc) && occurrence.status === 'pendiente'
+  const canCompleteRescheduledManual = isManualCatalog
+    && occurrence.classification === 'quantitative'
+    && occurrence.status === 'reprogramada'
+    && occurrence.effective_date === businessIsoDate()
   const canComplete = isAutomatic && (occurrence.status === 'pendiente' || occurrence.status === 'diferida')
   const canReschedule = isAutomatic && occurrence.status === 'pendiente'
   const canManualReschedule = isPendingManual && isManualCatalog && occurrence.classification === 'quantitative'
@@ -373,6 +385,9 @@ function OccurrenceDialog({ occurrence, onClose, onComplete, onReschedule, onMan
           {canManualCancel && <button type="button" className="calendar-modal__button calendar-modal__button--secondary" onClick={() => selectMode('cancel')}>Cancelar entrada</button>}
           {canScopeLoss && <button type="button" className="calendar-modal__button calendar-modal__button--secondary" onClick={() => selectMode('scope-loss')}>Justificar pérdida de alcance</button>}
         </div>}
+        {canCompleteRescheduledManual && !mode && <div className="calendar-modal__actions">
+          <button type="button" className="calendar-modal__button calendar-modal__button--primary" onClick={() => selectMode('complete')}>Completar</button>
+        </div>}
         {canComplete && mode === 'complete' && <form className="calendar-modal__form" onSubmit={submit}>
           <p className="calendar-modal__confirmation">¿Confirmas que deseas completar esta ocurrencia?</p>
           <div className="calendar-modal__footer">
@@ -408,7 +423,7 @@ function OccurrenceDialog({ occurrence, onClose, onComplete, onReschedule, onMan
           <div className="calendar-modal__field"><label className="calendar-modal__label" htmlFor="manual-target-date">Nueva fecha</label><input className="calendar-modal__control" id="manual-target-date" aria-label="Nueva fecha" type="date" required value={targetDate} disabled={submitting} onChange={(event) => setTargetDate(event.target.value)} /></div>
           <div className="calendar-modal__footer"><button type="button" className="calendar-modal__button calendar-modal__button--secondary" disabled={submitting} onClick={() => setMode(null)}>Volver</button><button type="submit" className="calendar-modal__button calendar-modal__button--primary" disabled={submitting}>{submitting ? 'Reprogramando...' : 'Confirmar reprogramación'}</button></div>
         </form>}
-        {isPendingManual && ['complete', 'cancel', 'scope-loss'].includes(mode) && <form className="calendar-modal__form" onSubmit={submit}>
+        {(isPendingManual || (canCompleteRescheduledManual && mode === 'complete')) && ['complete', 'cancel', 'scope-loss'].includes(mode) && <form className="calendar-modal__form" onSubmit={submit}>
           <div className="calendar-modal__field"><label className="calendar-modal__label" htmlFor="manual-command-reason">{mode === 'scope-loss' ? 'Justificación' : 'Motivo'}</label><textarea className="calendar-modal__control calendar-modal__control--textarea" id="manual-command-reason" aria-label={mode === 'scope-loss' ? 'Justificación' : 'Motivo'} value={reason} maxLength={mode === 'scope-loss' ? 100 : 500} disabled={submitting} onChange={(event) => setReason(event.target.value)} /></div>
           <div className="calendar-modal__footer"><button type="button" className="calendar-modal__button calendar-modal__button--secondary" disabled={submitting} onClick={() => setMode(null)}>Volver</button><button type="submit" className="calendar-modal__button calendar-modal__button--primary" disabled={submitting}>{submitting ? 'Guardando...' : mode === 'complete' ? 'Confirmar completar' : mode === 'cancel' ? 'Confirmar cancelación' : 'Confirmar justificación'}</button></div>
         </form>}

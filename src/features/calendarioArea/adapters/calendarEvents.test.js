@@ -1,7 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { absenceToCalendarEvent, absencesToCalendarEvents, occurrenceToCalendarEvent, occurrencesToCalendarEvents, selectVisibleOccurrences } from './calendarEvents'
+import { absenceToCalendarEvent, absencesToCalendarEvents, manualCatalogEntriesToCalendarEvents, occurrenceToCalendarEvent, occurrencesToCalendarEvents, selectVisibleOccurrences } from './calendarEvents'
+import { normalizeMonthlyAreaOccurrencesResponse } from '../../calendarArea/services/monthlyAreaOccurrence'
 
 describe('calendar event adapter', () => {
+  it('preserves a rescheduled manual entry effective date and presentation across months', () => {
+    const response = normalizeMonthlyAreaOccurrencesResponse({
+      manual_catalog_entries: [{
+        id: 8, status: 'rescheduled', classification: 'quantitative',
+        attribution_month: '2026-01', effective_date: '2026-02-01', task: { name: 'X' },
+      }],
+    })
+    const [event] = manualCatalogEntriesToCalendarEvents(response.manual_catalog_entries)
+    expect(event.start).toBe('2026-02-01')
+    expect(event.extendedProps.status).toBe('reprogramada')
+    expect(event.extendedProps.classification).toBe('quantitative')
+    expect(event.classNames).toEqual(['calendar-occurrence--reprogramada'])
+  })
+
   it('uses the effective ISO date as start and preserves the scheduled date', () => {
     const occurrence = {
       occurrence_id: 8,
