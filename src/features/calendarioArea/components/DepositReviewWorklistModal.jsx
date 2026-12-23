@@ -4,7 +4,10 @@ import { createIdempotencyKey } from '../../calendarArea/services/calendarAreaAp
 import { useAuth } from '../../auth/context/AuthContext'
 import { finalizeDepositReviewWorklist, getDepositReviewDetail, getDepositReviewWorklist, recordDepositReviewDecision } from '../../calendarArea/services/depositReviewWorklistService'
 
+const JUSTIFIED_CLASSIFICATION = 'justificado_situacion_especial'
+
 const classificationLabels = {
+  [JUSTIFIED_CLASSIFICATION]: 'Justificado por situación especial',
   report_available: 'Depósito enviado',
   pending: 'Pendiente de envío',
   sin_registro: 'Sin registro',
@@ -41,6 +44,24 @@ function terminalMessage(worklist) {
     ? 'No hubo casos aplicables para esta revisión de depósitos.'
     : 'La revisión de depósitos quedó resuelta.'
 }
+
+function isDecided(caseItem) {
+  return ['conforme', 'con_observacion', 'sin_registro_revisado'].includes(caseItem.decision)
+}
+
+function isUnresolved(caseItem) {
+  return !isDecided(caseItem) && caseItem.classification !== JUSTIFIED_CLASSIFICATION
+}
+
+function finalizationRejectedMessage(worklist) {
+  const cases = worklist.cases ?? []
+  if (cases.length === 0) return 'No hay casos para finalizar en esta revisión.'
+  return cases.some(isUnresolved)
+    ? 'La revisión todavía tiene casos sin resolver. Actualizamos la información disponible.'
+    : 'No se pudo finalizar la revisión. Actualizamos la información disponible; intenta nuevamente.'
+}
+
+const FINALIZATION_RELOAD_FAILED = 'No se pudo finalizar la revisión ni actualizar la información. Intenta nuevamente en unos momentos.'
 
 function requestMessage(error) {
   if (error?.status === 403) return 'No tienes acceso a esta revisión de depósitos.'
@@ -172,13 +193,16 @@ export default function DepositReviewWorklistModal({ occurrenceVirtualId, onClos
   const [classificationFilter, setClassificationFilter] = useState('all')
   const commentRef = useRef(null)
 
-  const loadWorklist = useCallback(async (keepError = false) => {
+  const loadWorklist = useCallback(async (keepError = false, failureMessage = '') => {
     setLoading(true)
     if (!keepError) setError('')
     try {
-      setWorklist(await getDepositReviewWorklist(occurrenceVirtualId))
+      const nextWorklist = await getDepositReviewWorklist(occurrenceVirtualId)
+      setWorklist(nextWorklist)
+      return nextWorklist
     } catch (requestError) {
-      setError(requestMessage(requestError))
+      setError(failureMessage || requestMessage(requestError))
+      return null
     } finally {
       setLoading(false)
     }
@@ -237,6 +261,7 @@ export default function DepositReviewWorklistModal({ occurrenceVirtualId, onClos
       setCommentCase(null)
     } catch (requestError) {
       if (requestError?.status === 409) {
+        setCommentCase(null)
         setError('La revisión cambió o ya fue resuelta. Se recargó la bandeja.')
         await loadWorklist(true)
       } else {
@@ -249,17 +274,20 @@ export default function DepositReviewWorklistModal({ occurrenceVirtualId, onClos
 
   const canFinalize = perfil?.type === 'gerente_area'
   const cases = worklist?.cases ?? []
-  const pendingCases = cases.filter((caseItem) => !['conforme', 'con_observacion', 'sin_registro_revisado'].includes(caseItem.decision))
-  const resolvedCases = cases.filter((caseItem) => !pendingCases.includes(caseItem))
+  const undecidedCases = cases.filter((caseItem) => !isDecided(caseItem))
+  const resolvedCases = cases.filter(isDecided)
+  const justifiedCases = undecidedCases.filter((caseItem) => caseItem.classification === JUSTIFIED_CLASSIFICATION)
+  const pendingCases = cases.filter(isUnresolved)
   const awaitingCases = pendingCases.filter((caseItem) => caseItem.classification === 'pending')
   const decisionPendingCases = pendingCases.filter((caseItem) => caseItem.classification !== 'pending')
   const hasPendingDecision = pendingCases.length > 0
-  const activeView = view === 'pending' && pendingCases.length === 0 ? 'resolved' : view
+  const defaultView = pendingCases.length > 0 ? 'pending' : justifiedCases.length > 0 ? 'justified' : 'resolved'
+  const activeView = (view === 'pending' && pendingCases.length === 0) || (view === 'justified' && justifiedCases.length === 0) ? defaultView : view
   const pendingReportCases = pendingCases.filter((caseItem) => caseItem.classification === 'report_available')
   const pendingNoRecordCases = pendingCases.filter((caseItem) => caseItem.classification === 'sin_registro')
   const visibleCases = activeView === 'resolved'
     ? resolvedCases
-    : pendingCases.filter((caseItem) => classificationFilter === 'all' || caseItem.classification === classificationFilter)
+    : activeView === 'justified' ? justifiedCases : pendingCases.filter((caseItem) => classificationFilter === 'all' || caseItem.classification === classificationFilter)
   const finalizationHintId = useId()
 
   async function finalizeReview() {
@@ -272,8 +300,13 @@ export default function DepositReviewWorklistModal({ occurrenceVirtualId, onClos
       setWorklist(nextWorklist)
       if (isTerminal(nextWorklist)) onTerminal(nextWorklist)
     } catch (requestError) {
-      setError(requestMessage(requestError))
-      if (requestError?.status === 409) await loadWorklist(true)
+      if (requestError?.status === 400) {
+        const nextWorklist = await loadWorklist(true, FINALIZATION_RELOAD_FAILED)
+        if (nextWorklist) setError(finalizationRejectedMessage(nextWorklist))
+      } else {
+        setError(requestMessage(requestError))
+        if (requestError?.status === 409) await loadWorklist(true, FINALIZATION_RELOAD_FAILED)
+      }
     } finally {
       setFinalizing(false)
     }
@@ -293,17 +326,22 @@ export default function DepositReviewWorklistModal({ occurrenceVirtualId, onClos
   }
 
   function renderCase(caseItem, { compact = false, showClosureDate = true, showStatus = true } = {}) {
-    const isPending = !caseItem.decision
-    const status = !isPending
+    const isJustified = caseItem.classification === JUSTIFIED_CLASSIFICATION
+    const isPending = !caseItem.decision && !isJustified
+    const status = caseItem.decision
       ? decisionLabels[caseItem.decision] ?? 'Resuelto'
-      : caseItem.classification === 'pending'
+      : isJustified
+        ? classificationLabels[JUSTIFIED_CLASSIFICATION]
+        : caseItem.classification === 'pending'
         ? 'En plazo hasta fin de día'
         : caseItem.classification === 'report_available'
           ? 'Requiere revisión'
           : 'Decisión pendiente'
     return <article className={`deposit-review-worklist__case ${compact ? 'is-compact' : ''} ${isPending ? 'is-pending' : 'is-resolved'}`} key={caseItem.id}>
       <header><div><h3>{caseItem.branch_name || caseItem.branch_code}</h3>{showClosureDate && <p>Cierre: {caseItem.closure_date}</p>}</div>{showStatus && <span className={`deposit-review-worklist__status ${isPending ? 'is-pending' : 'is-resolved'} ${caseItem.classification === 'pending' ? 'is-waiting' : ''}`}>{status}</span>}</header>
-      {!compact && <dl><div><dt>Clasificación</dt><dd>{classificationLabels[caseItem.classification] ?? 'No disponible'}</dd></div></dl>}
+      {isJustified && <dl>{caseItem.decision && <div><dt>Clasificación</dt><dd>{classificationLabels[JUSTIFIED_CLASSIFICATION]}</dd></div>}<div><dt>Evidencia</dt><dd>{classificationLabels[caseItem.evidence_classification] ?? 'No disponible'}</dd></div></dl>}
+      {isJustified && caseItem.evidence_classification === 'report_available' && <div className="deposit-review-worklist__actions"><button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={() => openDetail(caseItem)} aria-label={`Ver depósito para ${caseItem.branch_code}`}>Ver depósito</button></div>}
+      {!compact && !isJustified && <dl><div><dt>Clasificación</dt><dd>{classificationLabels[caseItem.classification] ?? 'No disponible'}</dd></div></dl>}
       {isPending && caseItem.classification !== 'pending' && <div className="deposit-review-worklist__actions">
         {caseItem.classification === 'report_available' && <><button type="button" className="tuvet-btn" onClick={() => openDetail(caseItem)} aria-label={`Ver depósito para ${caseItem.branch_code}`}>Revisar depósito</button><button type="button" className="tuvet-btn tuvet-btn-secondary" disabled={Boolean(savingCaseId)} onClick={() => void saveDecision(caseItem, 'conforme')} aria-label={`Conforme para ${caseItem.branch_code}`}>Conforme</button><button type="button" className="tuvet-btn tuvet-btn-secondary" disabled={Boolean(savingCaseId)} onClick={() => openComment(caseItem)} aria-label={`Con observación para ${caseItem.branch_code}`}>Con observación</button></>}
         {caseItem.classification === 'sin_registro' && <button type="button" className="tuvet-btn tuvet-btn-secondary" disabled={Boolean(savingCaseId)} onClick={() => openComment(caseItem)} aria-label={`Registrar decisión para ${caseItem.branch_code}`}>Registrar decisión</button>}
@@ -311,14 +349,18 @@ export default function DepositReviewWorklistModal({ occurrenceVirtualId, onClos
     </article>
   }
 
+  const justifiedSummary = `${justifiedCases.length} ${justifiedCases.length === 1 ? 'justificado' : 'justificados'}`
   const footerSummary = hasPendingDecision
-    ? `${resolvedCases.length}/${cases.length} resueltos${pendingReportCases.length > 0 ? ` · ${pendingReportCases.length} por revisar` : ''}${awaitingCases.length > 0 ? ` · ${awaitingCases.length} en espera` : ''}`
-    : 'Todos los casos resueltos.'
+    ? `${resolvedCases.length}/${cases.length} resueltos${justifiedCases.length > 0 ? ` · ${justifiedSummary}` : ''}${pendingReportCases.length > 0 ? ` · ${pendingReportCases.length} por revisar` : ''}${awaitingCases.length > 0 ? ` · ${awaitingCases.length} en espera` : ''}`
+    : justifiedCases.length > 0
+      ? `Sin casos pendientes: ${resolvedCases.length} ${resolvedCases.length === 1 ? 'resuelto' : 'resueltos'} · ${justifiedSummary}.`
+      : 'Todos los casos resueltos.'
   const footer = worklist && !isTerminal(worklist) && canFinalize && (decisionPendingCases.length > 0 || awaitingCases.length === 0) ? <><p className="deposit-review-worklist__finalization-hint" id={finalizationHintId}>{footerSummary}</p><button type="button" className="tuvet-btn" disabled={hasPendingDecision || finalizing} aria-describedby={finalizationHintId} aria-busy={finalizing} onClick={() => void finalizeReview()}>{finalizing ? 'Finalizando revisión…' : 'Finalizar revisión'}</button></> : undefined
   const modalSubtitle = worklist ? [
     `${cases.length} ${cases.length === 1 ? 'caso' : 'casos'}`,
     decisionPendingCases.length > 0 && `${decisionPendingCases.length} ${decisionPendingCases.length === 1 ? 'decisión pendiente' : 'decisiones pendientes'}`,
     awaitingCases.length > 0 && `${awaitingCases.length} ${awaitingCases.length === 1 ? 'en espera de comprobante' : 'en espera de comprobantes'}`,
+    justifiedCases.length > 0 && justifiedSummary,
   ].filter(Boolean).join(' · ') : undefined
 
   return (
@@ -330,6 +372,7 @@ export default function DepositReviewWorklistModal({ occurrenceVirtualId, onClos
         {!loading && worklist && <>
           <section className="deposit-review-worklist__filters" aria-label="Estado de revisión">
             <button type="button" aria-pressed={activeView === 'pending'} className={activeView === 'pending' ? 'is-active' : ''} onClick={() => setView('pending')}>Pendientes {pendingCases.length}</button>
+            {justifiedCases.length > 0 && <button type="button" aria-pressed={activeView === 'justified'} className={activeView === 'justified' ? 'is-active' : ''} onClick={() => setView('justified')}>Justificados {justifiedCases.length}</button>}
             <button type="button" aria-pressed={activeView === 'resolved'} className={activeView === 'resolved' ? 'is-active' : ''} onClick={() => setView('resolved')}>Resueltos {resolvedCases.length}</button>
           </section>
           {activeView === 'pending' && <section className="deposit-review-worklist__filters deposit-review-worklist__filters--secondary" aria-label="Filtrar pendientes">
@@ -345,7 +388,7 @@ export default function DepositReviewWorklistModal({ occurrenceVirtualId, onClos
               {activeView === 'pending' && classificationFilter === 'all' && pendingReportCases.length > 0 && <section className="deposit-review-worklist__section deposit-review-worklist__section--priority" aria-labelledby="deposit-review-report"><h3 id="deposit-review-report">{groupHeading('Con comprobante · requiere revisión', pendingReportCases)}</h3><div>{pendingReportCases.map((caseItem) => renderCase(caseItem, { showClosureDate: false, showStatus: false }))}</div></section>}
               {activeView === 'pending' && classificationFilter === 'all' && pendingNoRecordCases.length > 0 && <section className="deposit-review-worklist__section" aria-labelledby="deposit-review-no-record"><h3 id="deposit-review-no-record">{groupHeading('Sin registro · requiere decisión', pendingNoRecordCases)}</h3><div>{pendingNoRecordCases.map((caseItem) => renderCase(caseItem, { compact: true, showClosureDate: false, showStatus: false }))}</div></section>}
               {activeView === 'pending' && classificationFilter === 'all' && awaitingCases.length > 0 && <section className="deposit-review-worklist__section deposit-review-worklist__section--waiting" aria-labelledby="deposit-review-waiting"><h3 id="deposit-review-waiting">{groupHeading('En espera de comprobante', awaitingCases)}</h3><div>{awaitingCases.map((caseItem) => renderCase(caseItem, { compact: true, showClosureDate: false, showStatus: false }))}</div></section>}
-              {!(activeView === 'pending' && classificationFilter === 'all') && visibleCases.length > 0 && <section className={`deposit-review-worklist__section ${activeView === 'resolved' ? 'deposit-review-worklist__section--resolved' : ''}`} aria-labelledby="deposit-review-visible"><h3 id="deposit-review-visible">{activeView === 'resolved' ? `Resueltos (${resolvedCases.length})` : classificationFilter === 'report_available' ? `Con comprobante · requiere revisión (${visibleCases.length})` : classificationFilter === 'sin_registro' ? `Sin registro · requiere decisión (${visibleCases.length})` : `En espera de comprobante (${visibleCases.length})`}</h3><div>{visibleCases.map((caseItem) => renderCase(caseItem, { compact: caseItem.classification !== 'report_available' || activeView === 'resolved', showStatus: activeView === 'resolved' }))}</div></section>}
+              {!(activeView === 'pending' && classificationFilter === 'all') && visibleCases.length > 0 && <section className={`deposit-review-worklist__section ${activeView === 'resolved' ? 'deposit-review-worklist__section--resolved' : ''}`} aria-labelledby="deposit-review-visible"><h3 id="deposit-review-visible">{activeView === 'resolved' ? `Resueltos (${resolvedCases.length})` : activeView === 'justified' ? `Justificados (${justifiedCases.length})` : classificationFilter === 'report_available' ? `Con comprobante · requiere revisión (${visibleCases.length})` : classificationFilter === 'sin_registro' ? `Sin registro · requiere decisión (${visibleCases.length})` : `En espera de comprobante (${visibleCases.length})`}</h3><div>{visibleCases.map((caseItem) => renderCase(caseItem, { compact: caseItem.classification !== 'report_available' || activeView === 'resolved', showStatus: activeView !== 'pending' }))}</div></section>}
              </div>
            )}
           {commentCase && <CommentDecisionModal caseItem={commentCase} comment={comment} commentError={commentError} saving={Boolean(savingCaseId)} commentRef={commentRef} onChange={(event) => { setComment(event.target.value); setCommentError('') }} onCancel={() => setCommentCase(null)} onSubmit={submitComment} />}

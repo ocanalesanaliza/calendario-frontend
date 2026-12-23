@@ -517,4 +517,147 @@ describe('DepositReviewWorklistModal', () => {
     await screen.findByRole('button', { name: 'Finalizar revisión' })
     expect(onTerminal).not.toHaveBeenCalled()
   })
+
+  describe('special-situation justification', () => {
+    const justified = (caseItem) => ({ ...caseItem, evidence_classification: caseItem.classification, classification: 'justificado_situacion_especial' })
+    const justifiedReportCase = justified(reportAvailableCase)
+    const justifiedNoRecordCase = justified(noRecordCase)
+
+    it('counts justified cases apart from pending and decided ones, without decision actions', async () => {
+      api.getDepositReviewWorklist.mockResolvedValue(worklist([justifiedNoRecordCase, pendingCase, { ...reportAvailableCase, decision: 'conforme' }]))
+      renderModal()
+
+      expect(await screen.findByRole('button', { name: 'Pendientes 1' })).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: 'Resueltos 1' })).toBeInTheDocument()
+      expect(screen.getByText('3 casos · 1 en espera de comprobante · 1 justificado')).toBeInTheDocument()
+      expect(screen.queryByRole('heading', { name: 'SUC-003' })).not.toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Justificados 1' }))
+
+      expect(screen.getByRole('heading', { name: 'Justificados (1)' })).toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'SUC-003' })).toBeInTheDocument()
+      expect(screen.getByText('Justificado por situación especial')).toBeInTheDocument()
+      expect(screen.queryByText('justificado_situacion_especial')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /para SUC-003/ })).not.toBeInTheDocument()
+    })
+
+    it('opens on the justified cases and allows finalization when nothing is pending', async () => {
+      api.getDepositReviewWorklist.mockResolvedValue(worklist([justifiedNoRecordCase]))
+      api.finalizeDepositReviewWorklist.mockResolvedValue({ worklist: { ...worklist([]), state: 'completed' } })
+      renderModal()
+
+      expect(await screen.findByRole('heading', { name: 'Justificados (1)' })).toBeInTheDocument()
+      const finalize = screen.getByRole('button', { name: 'Finalizar revisión' })
+      expect(finalize).toBeEnabled()
+      expect(document.getElementById(finalize.getAttribute('aria-describedby'))).toHaveTextContent('Sin casos pendientes: 0 resueltos · 1 justificado.')
+      expect(api.finalizeDepositReviewWorklist).not.toHaveBeenCalled()
+
+      fireEvent.click(finalize)
+      expect(await screen.findByText('La revisión de depósitos quedó completada.')).toBeInTheDocument()
+    })
+
+    it('keeps finalization blocked while another case is still undecided', async () => {
+      api.getDepositReviewWorklist.mockResolvedValue(worklist([justifiedNoRecordCase, reportAvailableCase]))
+      renderModal()
+
+      const finalize = await screen.findByRole('button', { name: 'Finalizar revisión' })
+      expect(finalize).toBeDisabled()
+      expect(document.getElementById(finalize.getAttribute('aria-describedby'))).toHaveTextContent('0/2 resueltos · 1 justificado · 1 por revisar')
+    })
+
+    it('shows the existing report of a justified case read-only', async () => {
+      api.getDepositReviewWorklist.mockResolvedValue(worklist([justifiedReportCase]))
+      await openReport(detail())
+
+      expect(api.getDepositReviewDetail).toHaveBeenCalledWith(occurrenceVirtualId, justifiedReportCase.id)
+      expect(screen.queryByRole('button', { name: 'Conforme para PSO-002' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Con observación para PSO-002' })).not.toBeInTheDocument()
+    })
+
+    it('shows a historical decision, the justification and the report together', async () => {
+      api.getDepositReviewWorklist.mockResolvedValue(worklist([{ ...justifiedReportCase, decision: 'con_observacion' }]))
+      renderModal()
+
+      expect(await screen.findByRole('heading', { name: 'Resueltos (1)' })).toBeInTheDocument()
+      expect(screen.getByText('Con observación')).toBeInTheDocument()
+      expect(screen.getByText('Justificado por situación especial')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Ver depósito para PSO-002' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Justificados/ })).not.toBeInTheDocument()
+    })
+
+    it('reloads the worklist when finalization reports that a case is no longer terminal', async () => {
+      api.getDepositReviewWorklist.mockResolvedValueOnce(worklist([justifiedNoRecordCase])).mockResolvedValue(worklist([noRecordCase]))
+      api.finalizeDepositReviewWorklist.mockRejectedValue({ status: 400, message: 'backend secret' })
+      renderModal()
+      fireEvent.click(await screen.findByRole('button', { name: 'Finalizar revisión' }))
+
+      expect(await screen.findByRole('button', { name: 'Registrar decisión para SUC-003' })).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('La revisión todavía tiene casos sin resolver. Actualizamos la información disponible.')
+      expect(screen.getByRole('button', { name: 'Finalizar revisión' })).toBeDisabled()
+    })
+
+    it('closes the comment dialog when the case became justified before the decision was saved', async () => {
+      api.getDepositReviewWorklist.mockResolvedValueOnce(worklist([noRecordCase])).mockResolvedValue(worklist([{ ...justifiedNoRecordCase, id: 'case-opaque-resigned' }]))
+      api.recordDepositReviewDecision.mockRejectedValue({ status: 409, message: 'backend secret' })
+      renderModal()
+      fireEvent.click(await screen.findByRole('button', { name: 'Registrar decisión para SUC-003' }))
+      fireEvent.change(await screen.findByLabelText('Comentario *'), { target: { value: 'Sin comprobante.' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar decisión' }))
+
+      expect(await screen.findByRole('heading', { name: 'Justificados (1)' })).toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'Sin registro revisado' })).not.toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('La revisión cambió o ya fue resuelta. Se recargó la bandeja.')
+      expect(api.recordDepositReviewDecision).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('keeps the comment dialog and its text when saving fails for another reason', async () => {
+    api.recordDepositReviewDecision.mockRejectedValue({ status: 500, message: 'Error temporal' })
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Con observación para PSO-002' }))
+    fireEvent.change(await screen.findByLabelText('Comentario *'), { target: { value: 'Falta comprobante.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar observación' }))
+
+    expect(await screen.findByText('Error temporal')).toBeInTheDocument()
+    expect(screen.getByLabelText('Comentario *')).toHaveValue('Falta comprobante.')
+  })
+
+  it('explains that an empty worklist has nothing to finalize', async () => {
+    api.getDepositReviewWorklist.mockResolvedValue(worklist([]))
+    api.finalizeDepositReviewWorklist.mockRejectedValue({ status: 400, message: 'backend secret' })
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar revisión' }))
+
+    expect(await screen.findByText('No hay casos para finalizar en esta revisión.')).toBeInTheDocument()
+    expect(screen.queryByText(/casos sin resolver/)).not.toBeInTheDocument()
+    expect(screen.queryByText('backend secret')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['a rejected finalization and a server error', 400, { status: 500, message: 'backend secret', detail: 'backend secret' }],
+    ['a rejected finalization and a network error', 400, new TypeError('Failed to fetch')],
+    ['a finalization conflict and a server error', 409, { status: 500, message: 'backend secret', detail: 'backend secret' }],
+  ])('explains in plain words that the reload failed after %s', async (_, status, reloadError) => {
+    api.getDepositReviewWorklist.mockResolvedValueOnce(worklist([])).mockRejectedValueOnce(reloadError).mockResolvedValue(worklist([noRecordCase]))
+    api.finalizeDepositReviewWorklist.mockRejectedValue({ status, message: 'backend secret' })
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar revisión' }))
+
+    expect(await screen.findByText('No se pudo finalizar la revisión ni actualizar la información. Intenta nuevamente en unos momentos.')).toBeInTheDocument()
+    expect(screen.queryByText(/backend secret|Failed to fetch/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Finalizar revisión' }))
+    expect(await screen.findByRole('button', { name: 'Registrar decisión para SUC-003' })).toBeInTheDocument()
+    expect(screen.queryByText(/ni actualizar la información/)).not.toBeInTheDocument()
+  })
+
+  it('does not claim unresolved cases when a rejected finalization reloads without any', async () => {
+    api.getDepositReviewWorklist.mockResolvedValue(worklist([{ ...reportAvailableCase, decision: 'conforme' }]))
+    api.finalizeDepositReviewWorklist.mockRejectedValue({ status: 400, message: 'backend secret' })
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar revisión' }))
+
+    expect(await screen.findByText('No se pudo finalizar la revisión. Actualizamos la información disponible; intenta nuevamente.')).toBeInTheDocument()
+    expect(screen.queryByText(/casos sin resolver/)).not.toBeInTheDocument()
+  })
 })
