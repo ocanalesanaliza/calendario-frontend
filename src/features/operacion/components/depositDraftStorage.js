@@ -5,6 +5,20 @@ export function buildDraftKey(context, ...ids) {
   return `${prefix}${context}:${ids.map((id) => encodeURIComponent(String(id))).join(':')}`
 }
 
+// The backend signs opaque ids as payload:timestamp:signature, so the token of one record changes on
+// every response while its payload does not. Requests must keep sending the whole token.
+const SIGNED_TOKEN = /^(.+):[0-9A-Za-z]+:[\w-]{43}$/
+
+/** Return an identity of a deposit record that survives renewed tokens, only for local form state. */
+export function stableIdentity(id) {
+  const value = String(id ?? '')
+  return SIGNED_TOKEN.exec(value)?.[1] ?? value
+}
+
+export function sameIdentity(first, second) {
+  return stableIdentity(first) === stableIdentity(second)
+}
+
 export function loadDraft(key) {
   if (!key) return null
   try {

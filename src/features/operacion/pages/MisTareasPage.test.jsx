@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import MisTareasPage from './MisTareasPage'
 import MisTareasV2Page from './MisTareasV2Page'
 import { MisTareasRoute } from '../../../App'
+import { overdueReport, signedToken } from '../components/depositTokenFixtures'
 
 const { getMisTareas, registrarTarea, registrarTareasLote, getTrabajosCampo, aceptarTrabajoCampo, rechazarTrabajoCampo, getRevisionGuardia, guardarRevisionGuardia, openDepositReport, getDepositCompliance, openOverdueDepositReport, submitDepositReport } = vi.hoisted(() => ({ getMisTareas: vi.fn(), registrarTarea: vi.fn(), registrarTareasLote: vi.fn(), getTrabajosCampo: vi.fn(), aceptarTrabajoCampo: vi.fn(), rechazarTrabajoCampo: vi.fn(), getRevisionGuardia: vi.fn(), guardarRevisionGuardia: vi.fn(), openDepositReport: vi.fn(), getDepositCompliance: vi.fn(), openOverdueDepositReport: vi.fn(), submitDepositReport: vi.fn() }))
 let perfil = { type: 'gerente_sucursal', sucursal: { nombre: 'Sucursal Norte' } }
@@ -155,6 +156,27 @@ describe('MisTareasPage deposit demonstrations', () => {
     perfil = null
     render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
     expect(await screen.findByText('No se pudo verificar los depósitos vencidos')).toBeInTheDocument()
+  })
+
+  it('keeps the open report and its unsaved text when a focus refresh renews the tokens', async () => {
+    const listed = (revision, overrides = {}) => ({ branches: [{ name: 'Sucursal Norte', obligations: [{
+      id: signedToken({ obligation: 3 }, revision), execution_date: '2026-11-02', is_submitted: false, show_in_gs_overdue_alert: true, ...overrides,
+    }] }] })
+    getDepositCompliance.mockResolvedValueOnce(listed(1)).mockResolvedValueOnce(listed(2)).mockResolvedValueOnce(listed(3, { is_submitted: true }))
+    openOverdueDepositReport.mockResolvedValue({ report: overdueReport(1), access: { can_read_draft: true, can_prepare_draft: true, can_submit: true, submission_mode: 'late_gs' } })
+    render(<MemoryRouter><MisTareasPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalle' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Regularizar depósito vencido de Sucursal Norte' }))
+    await screen.findByRole('dialog', { name: 'Registrar depósito vencido' })
+    fireEvent.change(document.querySelector('[name^="total-sales-"]'), { target: { value: '125' } })
+
+    await act(async () => { fireEvent.focus(window) })
+    expect(getDepositCompliance).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('dialog', { name: 'Registrar depósito vencido' })).toBeInTheDocument()
+    expect(document.querySelector('[name^="total-sales-"]')).toHaveValue(125)
+
+    await act(async () => { fireEvent.focus(window) })
+    expect(screen.queryByRole('dialog', { name: 'Registrar depósito vencido' })).not.toBeInTheDocument()
   })
 
   it('does not open an outdated report after a focus refresh hides its obligation', async () => {

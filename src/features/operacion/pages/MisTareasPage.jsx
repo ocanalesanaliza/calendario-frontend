@@ -5,6 +5,7 @@ import { getTrabajosCampo, aceptarTrabajoCampo, rechazarTrabajoCampo } from '../
 import { useAuth } from '../../auth/context/AuthContext'
 import { DepositDemoModal } from '../components/DepositDemoModal'
 import { getDepositCompliance, openOverdueDepositReport } from '../services/depositService'
+import { sameIdentity } from '../components/depositDraftStorage'
 import { RevisionGuardiaModal } from '../components/RevisionGuardiaModal'
 import { EstadoCarga, Icono, PageHeader } from '../../tuvet/components/TuvetUi'
 import '../../tuvet/tuvet.css'
@@ -180,8 +181,8 @@ export default function MisTareasPage({ className = 'mis-tareas-page', groupBySt
       })
       if (current()) {
         setOverdueObligations(obligations)
-        setOverdueDeposit((open) => open && !obligations.some((item) => item.obligationId === open.obligationId) ? null : open)
-        setOverdueDepositError((error) => error && !obligations.some((item) => item.obligationId === error.item.obligationId) ? null : error)
+        setOverdueDeposit((open) => open && !obligations.some((item) => sameIdentity(item.obligationId, open.obligationId)) ? null : open)
+        setOverdueDepositError((error) => error && !obligations.some((item) => sameIdentity(item.obligationId, error.item.obligationId)) ? null : error)
         setOverdueVerification(partial ? 'partial' : 'ready')
       }
     } catch {

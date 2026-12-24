@@ -61,7 +61,7 @@ describe('DepositDemoModal', () => {
     fireEvent.change(await screen.findByLabelText('Ventas totales *'), { target: { value: '125' } })
     fireEvent.click(screen.getByRole('button', { name: 'Capturar ventas' }))
     expect(await screen.findByText('Ingresa las ventas en efectivo.')).toBeInTheDocument()
-    const saved = JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44'))
+    const saved = JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02'))
     expect(saved.sales['71'].total_sales).toBe('125')
     expect(saved).not.toHaveProperty('fieldErrors')
     expect(saved).not.toHaveProperty('confirmation')
@@ -91,7 +91,7 @@ describe('DepositDemoModal', () => {
     fireEvent.change(screen.getByLabelText('Ventas con tarjeta *'), { target: { value: '30' } })
     fireEvent.click(screen.getByRole('button', { name: 'Capturar ventas' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar captura' }))
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).sales).toEqual({}))
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02')).sales).toEqual({}))
   })
 
   it('prunes a partially applied allocation confirmed by a 409 refresh', async () => {
@@ -110,7 +110,7 @@ describe('DepositDemoModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Asignar comprobante' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar asignación' }))
     await waitFor(() => expect(api.getDepositReport).toHaveBeenCalled())
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).allocations).toEqual({}))
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02')).allocations).toEqual({}))
   })
 
   it('preserves an unconfirmed allocation after another allocation consumes the receipt', async () => {
@@ -129,13 +129,13 @@ describe('DepositDemoModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Asignar comprobante' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar asignación' }))
     await waitFor(() => expect(api.getDepositReport).toHaveBeenCalled())
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).allocations['81'])
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02')).allocations['81'])
       .toMatchObject({ closure_entry_id: '71', allocated_amount: '50' }))
     mounted.unmount()
     api.openDepositReport.mockResolvedValue(await api.getDepositReport.mock.results[0].value)
     renderModal()
     await waitFor(() => expect(api.openDepositReport).toHaveBeenCalledTimes(2))
-    expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).allocations['81']).toMatchObject({ closure_entry_id: '71', allocated_amount: '50' })
+    expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02')).allocations['81']).toMatchObject({ closure_entry_id: '71', allocated_amount: '50' })
   })
 
   it('returns to deposits without losing receipts and adds and assigns the fourth receipt before explicit review', async () => {
@@ -715,7 +715,7 @@ describe('DepositDemoModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Guardar declaración' }))
     await waitFor(() => expect(api.declareNoDepositado).toHaveBeenCalledWith('opaque-report-id', 'opaque-closure-entry', expect.objectContaining({ reason: 'Bank service unavailable', expected_version: 9, idempotency_key: expect.any(String) })))
     expect(await screen.findByText('No depositado: Bank service unavailable')).toBeInTheDocument()
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).reasons).toEqual({}))
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02')).reasons).toEqual({}))
     expect(screen.queryByRole('button', { name: 'Declarar no depositado' })).not.toBeInTheDocument()
   })
 
@@ -732,7 +732,7 @@ describe('DepositDemoModal', () => {
     fireEvent.change(screen.getByLabelText('Fecha de depósito *'), { target: { value: '2026-11-02' } })
     fireEvent.click(screen.getByRole('button', { name: 'Agregar comprobante' }))
     await screen.findByText('Comprobante REF-1')
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).receipt).toEqual({ deposited_amount: '', reference: '', deposited_on: '' }))
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02')).receipt).toEqual({ deposited_amount: '', reference: '', deposited_on: '' }))
     fireEvent.change(screen.getByLabelText('Cierre capturado *'), { target: { value: '71' } })
     fireEvent.change(screen.getByLabelText('Monto asignado *'), { target: { value: '70.00' } })
     fireEvent.click(screen.getByRole('button', { name: 'Asignar comprobante' }))
@@ -740,7 +740,7 @@ describe('DepositDemoModal', () => {
     expect(await screen.findByText('Esta asignación no podrá modificarse.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar asignación' }))
     await waitFor(() => expect(api.allocateDepositReceipt).toHaveBeenCalledWith('opaque-report-id', 81, expect.objectContaining({ closure_entry_id: 71, allocated_amount: '70.00', expected_version: 3 })))
-    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44')).allocations).toEqual({}))
+    await waitFor(() => expect(JSON.parse(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02')).allocations).toEqual({}))
   })
 
   it('prefills the assigned amount with the smallest balance when a closure is selected', async () => {
@@ -894,7 +894,7 @@ describe('DepositDemoModal', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Enviar reporte completo' }))
     await waitFor(() => expect(api.submitDepositReport).toHaveBeenCalledWith('opaque-report-id', expect.objectContaining({ expected_version: 1 })))
     expect(await screen.findByText('El reporte fue enviado correctamente.')).toBeInTheDocument()
-    expect(sessionStorage.getItem('deposit-draft:v1:normal:44')).toBeNull()
+    expect(sessionStorage.getItem('deposit-draft:v1:normal:44:2026-11-02')).toBeNull()
   })
 
   it('requires and trims a substitute submission reason before a GA can submit an overdue report', async () => {

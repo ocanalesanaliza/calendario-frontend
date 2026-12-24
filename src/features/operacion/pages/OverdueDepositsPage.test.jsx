@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import OverdueDepositsPage from './OverdueDepositsPage'
+import { overdueReport, signedToken } from '../components/depositTokenFixtures'
 
 const service = vi.hoisted(() => ({ getDepositCompliance: vi.fn(), openOverdueDepositReport: vi.fn() }))
 
@@ -68,6 +69,28 @@ describe('OverdueDepositsPage', () => {
     expect(screen.getByText('No hay obligaciones vencidas disponibles para preparar.')).toBeVisible()
     expect(document.querySelector('.overdue-deposits-page')).toHaveClass('tema-analiza', 'tuvet-page')
     expect(document.querySelector('.overdue-deposits-page .tuvet-page-header')).toBeInTheDocument()
+  })
+
+  it('recovers unsaved text after reloading the page with renewed tokens', async () => {
+    sessionStorage.clear()
+    for (const revision of [1, 2]) {
+      service.getDepositCompliance.mockResolvedValueOnce({ branches: [{ name: 'Sucursal Norte', obligations: [{
+        id: signedToken({ obligation: 3 }, revision), execution_date: '2026-11-02', can_prepare_substitute: true, substitute_eligibility: 'special_situation_applicable',
+      }] }] })
+      service.openOverdueDepositReport.mockResolvedValueOnce({ report: overdueReport(revision), access: { can_read_draft: true, can_prepare_draft: true, can_submit: true, submission_mode: 'substitute_special_situation' } })
+    }
+    const open = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Preparar depósito vencido de Sucursal Norte' }))
+      await screen.findByRole('dialog', { name: 'Registrar depósito vencido' })
+    }
+    const first = render(<OverdueDepositsPage />)
+    await open()
+    fireEvent.change(document.querySelector('[name^="total-sales-"]'), { target: { value: '125' } })
+    first.unmount()
+    render(<OverdueDepositsPage />)
+    await open()
+    expect(service.openOverdueDepositReport).toHaveBeenLastCalledWith(signedToken({ obligation: 3 }, 2))
+    expect(document.querySelector('[name^="total-sales-"]')).toHaveValue(125)
   })
 
   it('shows visible non-eligible obligations without a prepare CTA', async () => {
