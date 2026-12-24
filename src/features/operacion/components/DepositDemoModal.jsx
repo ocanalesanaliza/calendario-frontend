@@ -30,6 +30,14 @@ function formatSpanishDate(value) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return value || 'No disponible'
   return new Intl.DateTimeFormat('es-HN', { dateStyle: 'full' }).format(new Date(`${value}T12:00:00`))
 }
+const ANOTHER_PERSON_SENT = 'Otra persona autorizada ya envió este depósito. No se realizó otro envío y el reporte quedó de solo lectura.'
+const sentByAnotherPerson = (error) => error?.status === 409 && String(error.detail ?? '').includes('already sent by another')
+
+// These answers do not state who sent the deposit; it may have been this user in a lost response.
+const alreadySentMessage = (action) => action === 'submit'
+  ? 'Este depósito ya fue enviado y quedó de solo lectura.'
+  : 'Este depósito ya fue enviado. Tu último cambio no se guardó y el reporte quedó de solo lectura.'
+
 function messageFor(error) {
   if (error?.detail === 'deposit_api_disabled') return 'El registro de depósitos no está habilitado actualmente. No se realizó ningún cambio.'
   if (error?.detail === 'holder_covering_another_branch') return 'El titular está cubriendo otra sucursal. El borrador se conserva y no se envió.'
@@ -117,7 +125,8 @@ function ConfirmationModal({ title, children, confirmLabel, onConfirm, onCancel,
 }
 
 export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null, onClose, onSubmitted }) {
-  const userId = useAuth()?.perfil?.id
+  const perfil = useAuth()?.perfil
+  const userId = perfil?.id
   const draftOwner = userId ? [`user-${userId}`] : []
   // Branch, date and shift do not identify a deposit: a branch may have two deposit tasks in one shift.
   // Systems opens the report before mounting; include its ID to isolate reporting periods.
@@ -133,6 +142,8 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
   const [loading, setLoading] = useState(!(systems?.report ?? overdue?.report))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState('')
+  // Set when a rejected action reveals that the deposit had already been sent.
+  const [alreadySent, setAlreadySent] = useState('')
   const [sales, setSales] = useState(initialDraft.sales ?? {})
   const [receipt, setReceipt] = useState({ ...emptyReceipt, ...initialDraft.receipt })
   const [receiptFormOpen, setReceiptFormOpen] = useState(false)
@@ -276,6 +287,13 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
     return () => { cancelled = true }
   }, [overdue, systems, tarea?.id_sucursal_tarea, reconcileDraft])
 
+  function markAlreadySent(sentReport, message) {
+    reconcileDraft(sentReport, 'submit')
+    setReport({ ...sentReport, state: 'submitted' })
+    setAlreadySent(message)
+    setError('')
+  }
+
   async function mutate(action, operation) {
     if (!report) return
     setSaving(action)
@@ -287,15 +305,31 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
       setResolvingDeposits(false)
     } catch (requestError) {
       setError(messageFor(requestError))
+      if (sentByAnotherPerson(requestError)) {
+        markAlreadySent(report, ANOTHER_PERSON_SENT)
+        return
+      }
       if (requestError?.status === 409 && requestError?.detail !== 'deposit_api_disabled') {
         try {
           const refreshed = systems ? await openSystemsDepositReport(systems.branchId) : overdue ? await openOverdueDepositReport(overdue.obligationId) : await getDepositReport(report.id)
+          if (!systems && reportFrom(refreshed)?.state === 'submitted') {
+            markAlreadySent(reportFrom(refreshed), alreadySentMessage(action))
+            return
+          }
           const confirmed = confirmedConflictAction(action, reportFrom(refreshed))
           reconcileDraft(reportFrom(refreshed), confirmed)
           setReport(reportFrom(refreshed))
           if (overdue) setAccess(refreshed?.access ?? null)
         } catch {
           // The original error remains visible and the retry control stays available.
+        }
+      } else if (overdue && requestError?.status === 404) {
+        // Without a special situation, the report routes stop recognizing a substitute once the deposit is sent.
+        try {
+          const refreshed = reportFrom(await openOverdueDepositReport(overdue.obligationId))
+          if (refreshed?.state === 'submitted') markAlreadySent(refreshed, alreadySentMessage(action))
+        } catch {
+          // Access was lost for another reason; the original error remains visible.
         }
       }
     } finally {
@@ -522,8 +556,19 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
     })
   }
 
+  function closeModal() {
+    // The page behind still lists the deposit; refreshing earlier could unmount this message.
+    if (alreadySent) onSubmitted?.()
+    onClose()
+  }
+
+  // On a sent report, submission_mode belongs to whoever sent it, so the viewer's role decides.
+  const overdueSubtitle = perfil?.type === 'gerente_sucursal'
+    ? 'Depósito de tu sucursal'
+    : 'Preparación sustitutiva autorizada'
+
   const footer = <>
-    <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={onClose} disabled={Boolean(saving)}>Cerrar</button>
+    <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={closeModal} disabled={Boolean(saving)}>Cerrar</button>
     {report?.state === 'draft' && canReadDraft && canPrepareDraft && activeStepNumber === 3 && <button
       type="button" className="tuvet-btn tuvet-btn-secondary" disabled={Boolean(saving)}
       onClick={() => setResolvingDeposits(true)}
@@ -535,7 +580,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
     {report?.state !== 'submitted' && activeStepNumber === 3 && <button type="button" className="tuvet-btn" onClick={(event) => { event.currentTarget.focus(); if (readyForReview && canSubmit && validateSubstituteReason()) setConfirmation({ type: 'submit' }) }} disabled={!readyForReview || !canSubmit || !substituteReasonReady || Boolean(saving)} aria-describedby={!readyForReview ? 'deposit-submit-blockers' : undefined} aria-busy={saving === 'submit'}>{saving === 'submit' ? 'Enviando reporte…' : 'Revisar y enviar reporte'}</button>}
   </>
 
-  return <Modal title={overdue ? 'Registrar depósito vencido' : 'Registrar depósito'} subtitle={overdue ? 'Preparación sustitutiva autorizada' : tarea?.tarea?.nombre} icon="archivo" wide className="tema-analiza" onClose={onClose} footer={footer}>
+  return <Modal title={overdue ? 'Registrar depósito vencido' : 'Registrar depósito'} subtitle={overdue ? overdueSubtitle : tarea?.tarea?.nombre} icon="archivo" wide className="tema-analiza" onClose={closeModal} footer={footer}>
     <div className="deposit-flow">
       <div className="deposit-flow-context" aria-label="Contexto del depósito">
         <span>Fecha: <strong>{formatSpanishDate(fecha || report?.occurrence?.execution_date)}</strong></span>
@@ -544,7 +589,7 @@ export function DepositDemoModal({ tarea, fecha, overdue = null, systems = null,
       </div>
       <EstadoCarga loading={loading} error={error && !report ? error : ''} onRetry={recoverReport} empty={!loading && !error && report && report.closures?.length === 0} emptyText="El reporte no contiene cierres proporcionados por el servidor.">
         {error && report && <div ref={errorRef}><Aviso tipo="error">{error} <button type="button" className="tuvet-btn tuvet-btn-secondary" onClick={recoverReport} disabled={Boolean(saving)}>Actualizar reporte</button></Aviso></div>}
-        {!canReadDraft && report?.state !== 'submitted' ? <Aviso tipo="warning">No tienes permiso para preparar este reporte vencido.</Aviso> : report?.state === 'submitted' ? <Aviso tipo="success">{overdue ? 'El reporte vencido ya fue enviado y es de solo lectura.' : 'El reporte fue enviado correctamente.'}</Aviso> : <>
+        {!canReadDraft && report?.state !== 'submitted' ? <Aviso tipo="warning">No tienes permiso para preparar este reporte vencido.</Aviso> : alreadySent ? <Aviso tipo="warning">{alreadySent}</Aviso> : report?.state === 'submitted' ? <Aviso tipo="success">{overdue ? 'El reporte vencido ya fue enviado y es de solo lectura.' : 'El reporte fue enviado correctamente.'}</Aviso> : <>
           <section className="deposit-readiness" aria-labelledby="deposit-readiness-title">
             <h3 id="deposit-readiness-title">Preparación del reporte</h3>
             <ol className="deposit-step-list" aria-label="Pasos para preparar el depósito">

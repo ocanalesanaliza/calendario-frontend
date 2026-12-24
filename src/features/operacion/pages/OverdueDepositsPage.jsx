@@ -2,14 +2,8 @@ import { useEffect, useState } from 'react'
 import { Aviso, EstadoCarga, PageHeader } from '../../tuvet/components/TuvetUi'
 import { DepositDemoModal } from '../components/DepositDemoModal'
 import { getDepositCompliance, openOverdueDepositReport } from '../services/depositService'
+import { formatExecutionDate } from './overdueDepositDate'
 import './OverdueDepositsPage.css'
-
-function formatExecutionDate(executionDate) {
-  const [year, month, day] = String(executionDate).split('-').map(Number)
-  return new Intl.DateTimeFormat('es-HN', {
-    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
-  }).format(new Date(Date.UTC(year, month - 1, day)))
-}
 
 function obligationsFrom(response) {
   return (response?.branches ?? []).flatMap((branch) =>

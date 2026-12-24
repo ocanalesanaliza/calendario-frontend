@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AdminMaestroRoute, AlmuerzosRoute, AusenciasAreaRoute, CalendarioAreaRoute, CapabilityRoute, DepositHistoryRoute, DepositosPendientesRoute, GOAreaPerformanceHistoryRoute, GerentesOperacionesRoute, MisTareasRoute, MonthlyPerformanceCorrectionsRoute, OperationalAlertsRoute, OrganizacionRoute, OverdueDepositsRoute, PendientesRoute, PerformanceHistoryRoute, PlantillasAreaRoute, RendimientoRoute, SystemsOnlyRoute } from './App'
+import { AdminMaestroRoute, AlmuerzosRoute, AusenciasAreaRoute, CalendarioAreaRoute, CapabilityRoute, DepositHistoryRoute, DepositosPendientesRoute, GOAreaPerformanceHistoryRoute, GerentesOperacionesRoute, MisTareasRoute, MonthlyPerformanceCorrectionsRoute, OperationalAlertsRoute, OrganizacionRoute, OverdueDepositsEntry, OverdueDepositsRoute, PendientesRoute, PerformanceHistoryRoute, PlantillasAreaRoute, RendimientoRoute, SystemsOnlyRoute } from './App'
 import Layout from './components/Layout/Layout'
 
 const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }))
@@ -14,6 +14,8 @@ vi.mock('./features/apariencia/AparienciaContext', () => ({
   AparienciaProvider: ({ children }) => children,
   useApariencia: () => ({}),
 }))
+vi.mock('./features/operacion/pages/GSOverdueDepositsPage', () => ({ default: () => <p>Página de vencidos GS</p> }))
+vi.mock('./features/operacion/pages/OverdueDepositsPage', () => ({ default: () => <p>Página de vencidos GA</p> }))
 vi.mock('./features/trabajosCampo/services/trabajosCampoService', () => ({ getTrabajosCampo: vi.fn().mockResolvedValue({ results: [] }) }))
 vi.mock('./features/vacacionesProgramadas/services/vacacionesProgramadasService', () => ({ getSolicitudesVacacion: vi.fn().mockResolvedValue({ results: [] }) }))
 
@@ -305,8 +307,9 @@ describe('OverdueDepositsRoute and navigation', () => {
   it.each([
     ['GA', { type: 'gerente_area' }, true],
     ['Admin Master', { type: 'admin_master' }, true],
-    ['GS', { type: 'gerente_sucursal' }, false],
+    ['GS', { type: 'gerente_sucursal' }, true],
     ['GO', { type: 'gerente_operaciones' }, false],
+    ['Systems', { type: 'sistemas', es_cuenta_sistemas: true, activo: true, habilitado: true }, false],
   ])('admits only %s to the operational overdue route', async (_role, perfil, admitted) => {
     useAuth.mockReturnValue({ perfil })
     render(<MemoryRouter initialEntries={['/depositos-vencidos']}><Routes><Route path="/" element={<p>Inicio</p>} /><Route path="/depositos-vencidos" element={<OverdueDepositsRoute><p>Depósitos vencidos autorizados</p></OverdueDepositsRoute>} /></Routes></MemoryRouter>)
@@ -318,7 +321,7 @@ describe('OverdueDepositsRoute and navigation', () => {
   it.each([
     ['GA', { type: 'gerente_area', nombre: 'GA' }, true],
     ['Admin Master', { type: 'admin_master', nombre: 'AM' }, true],
-    ['GS', { type: 'gerente_sucursal', nombre: 'GS' }, false],
+    ['GS', { type: 'gerente_sucursal', nombre: 'GS' }, true],
     ['GO', { type: 'gerente_operaciones', nombre: 'GO' }, false],
   ])('shows the dedicated navigation entry only to %s when admitted', (_role, perfil, visible) => {
     useAuth.mockReturnValue({ perfil, logout: vi.fn() })
@@ -327,6 +330,16 @@ describe('OverdueDepositsRoute and navigation', () => {
     const entry = screen.queryByRole('link', { name: 'Depósitos vencidos' })
     if (visible) expect(entry).toHaveAttribute('href', '/depositos-vencidos')
     else expect(entry).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['GS', 'gerente_sucursal', 'Página de vencidos GS'],
+    ['GA', 'gerente_area', 'Página de vencidos GA'],
+    ['Admin Master', 'admin_master', 'Página de vencidos GA'],
+  ])('gives %s its own overdue page', (_role, type, page) => {
+    useAuth.mockReturnValue({ perfil: { type } })
+    render(<OverdueDepositsEntry />)
+    expect(screen.getByText(page)).toBeInTheDocument()
   })
 })
 

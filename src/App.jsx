@@ -17,6 +17,7 @@ import AreasPage from "./features/areas/pages/AreasPage";
 import MisTareasPage from "./features/operacion/pages/MisTareasPage";
 import DepositosPendientesPage from "./features/operacion/pages/DepositosPendientesPage";
 import OverdueDepositsPage from './features/operacion/pages/OverdueDepositsPage'
+import GSOverdueDepositsPage from './features/operacion/pages/GSOverdueDepositsPage'
 import SystemsDepositPage from './features/operacion/pages/SystemsDepositPage'
 import SolicitudesPendientesPage from "./features/trabajosCampo/pages/SolicitudesPendientesPage";
 import AlmuerzosPage from "./features/almuerzos/pages/AlmuerzosPage";
@@ -172,6 +173,11 @@ export function OverdueDepositsRoute({ children }) {
   return children
 }
 
+export function OverdueDepositsEntry() {
+  const { perfil } = useAuth()
+  return getProfileCapabilities(perfil).isBranchManager ? <GSOverdueDepositsPage /> : <OverdueDepositsPage />
+}
+
 export function DepositHistoryRoute({ children }) {
   const { perfil } = useAuth()
   const { isAreaManager, isOperationsManager, isAdminMaster } = getProfileCapabilities(perfil)
@@ -293,7 +299,7 @@ function App() {
           <Route path="/mis-tareas/inventario/:idSucursalTarea" element={<MisTareasRoute><InventoryBranchExecutionPage /></MisTareasRoute>} />
           <Route path="/mis-tareas-v2" element={<MisTareasRoute><MisTareasPage className="mis-tareas-page mis-tareas-v2-page" groupByStartTime selectionUxVariant scanabilityVariant availableFilterVariant priorityVariant /></MisTareasRoute>} />
             <Route path="/depositospendientes" element={<DepositosPendientesRoute><DepositosPendientesPage /></DepositosPendientesRoute>} />
-            <Route path="/depositos-vencidos" element={<OverdueDepositsRoute><OverdueDepositsPage /></OverdueDepositsRoute>} />
+            <Route path="/depositos-vencidos" element={<OverdueDepositsRoute><OverdueDepositsEntry /></OverdueDepositsRoute>} />
            <Route path="/analitica/historial-depositos" element={<DepositHistoryRoute><DepositHistoryPage /></DepositHistoryRoute>} />
           <Route path="/calendario-area" element={<CalendarioAreaRoute><CalendarioAreaPage /></CalendarioAreaRoute>} />
           <Route path="/calendario-area/inventario/manual/:manualEntryId" element={<CalendarioAreaRoute><InventoryAreaExecutionPage /></CalendarioAreaRoute>} />
